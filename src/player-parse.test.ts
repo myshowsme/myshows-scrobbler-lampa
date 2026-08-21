@@ -62,6 +62,26 @@ describe('readEpisode', () => {
       episodeTitle: undefined,
     })
   })
+
+  it('treats season_number/episode_number both 0 as absent, not a real S00E00', () => {
+    // Some online-video sources reuse one schema for movies and series and
+    // fill season_number/episode_number with 0 instead of omitting them.
+    expect(
+      readEpisode({ season_number: 0, episode_number: 0, title: 'Смерть Робин Гуда' }),
+    ).toEqual({
+      season: undefined,
+      episode: undefined,
+      episodeTitle: 'Смерть Робин Гуда',
+    })
+  })
+
+  it('keeps a genuine season 0 special that has a real episode number', () => {
+    expect(readEpisode({ season_number: 0, episode_number: 3, title: 'Special' })).toEqual({
+      season: 0,
+      episode: 3,
+      episodeTitle: 'Special',
+    })
+  })
 })
 
 describe('normalizeCard', () => {

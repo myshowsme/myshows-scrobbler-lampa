@@ -222,6 +222,13 @@ export function readEpisode(data: Raw | null | undefined): EpisodeInfo {
   const title = data.title || data.name
   let season = toNum(firstDefined(data.season_number, data.season))
   let episode = toNum(firstDefined(data.episode_number, data.episode, data.num))
+  // Some sources reuse one schema for movies and series and fill both fields
+  // with 0 for movies instead of omitting them; a real episode is never
+  // S00E00, so treat that combination as "no episode data" rather than guess.
+  if (season === 0 && episode === 0) {
+    season = undefined
+    episode = undefined
+  }
   if (season == null || episode == null) {
     const parsed = parseFromTitle(title)
     if (season == null) {
