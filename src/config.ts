@@ -1,6 +1,6 @@
 // Plugin-wide constants. Kept dependency-free so any module can import it.
 
-export const VERSION = '0.1.0'
+export const VERSION = '0.2.0'
 export const PLUGIN_ID = 'myshows_scrobbler'
 export const SOURCE_APP = 'lampa'
 
@@ -14,6 +14,7 @@ export const DEGRADED_AFTER = 3 // consecutive errors before degraded mode
 export const DEGRADED_MULT = 4 // heartbeat interval multiplier while degraded
 
 export const STORAGE = {
+  continueRow: 'myshows_continue_row',
   token: 'myshows_token',
   threshold: 'myshows_threshold',
   baseUrl: 'myshows_base_url',
@@ -28,6 +29,7 @@ export const LAST_CARD_KEY = 'myshows_last_card'
 // Settings scoped per Lampa account profile. `def` values are storage strings
 // (booleans stored as 'true'/'false' — see storableValue).
 export const PROFILE_SCOPED: { name: string; def: string }[] = [
+  { name: STORAGE.continueRow, def: 'false' },
   { name: STORAGE.token, def: '' },
   { name: STORAGE.enabled, def: 'true' },
   { name: STORAGE.threshold, def: String(DEFAULT_THRESHOLD) },

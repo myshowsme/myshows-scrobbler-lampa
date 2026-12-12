@@ -5,6 +5,35 @@ import { settings } from './settings'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('clears the last profile mirror on sign-out and restores separate guest settings', () => {
+  const values: Record<string, unknown> = {
+    myshows_token_profile_1: 'private',
+    myshows_token: 'private',
+    myshows_continue_row: 'true',
+  }
+  vi.stubGlobal('window', {
+    localStorage: {
+      length: 3,
+      key: (i: number) => Object.keys(values)[i],
+      getItem: (key: string) => values[key] ?? null,
+    },
+  })
+  vi.stubGlobal('Lampa', {
+    Storage: {
+      get: (key: string, fallback: unknown) => values[key] ?? fallback,
+      set: (key: string, value: unknown) => {
+        values[key] = value
+      },
+    },
+  })
+  syncProfileToBase()
+  expect(settings.token).toBe('')
+  expect(values.myshows_continue_row).toBe('false')
+  values.myshows_token_guest = 'guest'
+  syncProfileToBase()
+  expect(settings.token).toBe('guest')
+})
+
 it.each(['50', '60', 70, '80', '90', '95'])('migrates only the active threshold %s', (value) => {
   const key = STORAGE.threshold + '_profile_1'
   const other = STORAGE.threshold + '_profile_2'
