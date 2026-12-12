@@ -74,7 +74,13 @@ export function ensureProfileKeys(): void {
 export function syncProfileToBase(): void {
   profileSyncing = true
   PROFILE_SCOPED.forEach(function (k) {
-    Lampa.Storage.set(k.name, storableValue(Lampa.Storage.get(profileKey(k.name), k.def)))
+    const key = profileKey(k.name)
+    let value = Lampa.Storage.get(key, k.def)
+    if (k.name === STORAGE.threshold && !/^(80|90|95)$/.test(String(value))) {
+      value = k.def
+      Lampa.Storage.set(key, k.def)
+    }
+    Lampa.Storage.set(k.name, storableValue(value))
   })
   profileSyncing = false
 }

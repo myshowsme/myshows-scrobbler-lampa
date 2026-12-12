@@ -100,7 +100,7 @@ export function normalizeCard(src: Raw | null | undefined): Card {
   const date = src.release_date || src.first_air_date || ''
   return {
     tmdb: src.id != null ? src.id : src.tmdb,
-    imdb: src.imdb_id || src.imdb || (src.ids && src.ids.imdb),
+    imdb: src.imdb_id || ext.imdb_id || src.imdb || (src.ids && src.ids.imdb),
     tvdb: ext.tvdb_id != null ? ext.tvdb_id : src.tvdb_id,
     kinopoisk: src.kinopoisk_id || src.kp_id,
     title: src.title || src.name,
@@ -127,7 +127,7 @@ export function parseFromTitle(title: string | undefined): {
   if (ms) {
     out.season = parseInt(ms[1]!, 10)
   }
-  const me = title.match(/(?:сери[яї]|episode|эпизод|епізод|ep\.?|\bE)\s*(\d+)/i)
+  const me = title.match(/(?:сери[яї]|episode|эпизод|епізод|\bep\.?|\bE|\bS\d+E)\s*(\d+)/i)
   if (me) {
     out.episode = parseInt(me[1]!, 10)
   }
@@ -144,7 +144,7 @@ export function parseFromTitle(title: string | undefined): {
 // ── external-player playlists ────────────────────────────────────────────────
 
 export interface PlaylistEntry {
-  season: number
+  season?: number
   episode: number
   title?: string
   hash: string
@@ -174,13 +174,13 @@ export function normalizePlaylist(
   const original = card.original_title || ''
   for (const el of list) {
     const ep = readEpisode(el || {})
-    if (ep.episode == null) {
+    if (ep.episode == null || ep.episode <= 0) {
       continue
     }
-    const season = ep.season != null ? ep.season : 1
+    const season = ep.season
     let hash: unknown = el && el.timeline && el.timeline.hash
     if (hash == null) {
-      hash = hashFn(episodeHashSource(season, ep.episode, original))
+      hash = hashFn(episodeHashSource(season ?? 1, ep.episode, original))
     }
     out.push({ season, episode: ep.episode, title: ep.episodeTitle, hash: String(hash) })
   }
@@ -221,13 +221,16 @@ export function readEpisode(data: Raw | null | undefined): EpisodeInfo {
   data = data || {}
   const title = data.title || data.name
   let season = toNum(firstDefined(data.season_number, data.season))
+  const absolute = toNum(data.number_abs)
   let episode = toNum(firstDefined(data.episode_number, data.episode, data.num))
+  if (absolute && absolute > 0 && (season == null || !episode)) {
+    return { episode: absolute, episodeTitle: title }
+  }
   // Some sources reuse one schema for movies and series and fill both fields
   // with 0 for movies instead of omitting them; a real episode is never
   // S00E00, so treat that combination as "no episode data" rather than guess.
   if (season === 0 && episode === 0) {
-    season = undefined
-    episode = undefined
+    return { season: undefined, episode: undefined, episodeTitle: title }
   }
   if (season == null || episode == null) {
     const parsed = parseFromTitle(title)
@@ -235,7 +238,12 @@ export function readEpisode(data: Raw | null | undefined): EpisodeInfo {
       season = parsed.season
     }
     if (episode == null) {
-      episode = parsed.episode
+      if (
+        season != null ||
+        /(?:сери[яї]|episode|эпизод|епізод|\bep\.?|\bE)\s*\d+/i.test(title || '')
+      ) {
+        episode = parsed.episode
+      }
     }
   }
   return { season, episode, episodeTitle: title }

@@ -7,7 +7,7 @@ import { clampPercent } from './utils'
 import type { Card, Ids, Metadata, ScrobbleItem, ScrobblePayload } from './types'
 
 export function isEpisode(item: ScrobbleItem): boolean {
-  return item.season != null && item.episode != null
+  return item.episode != null && item.episode > 0
 }
 
 export function commonIds(card: Card): Ids {
@@ -35,6 +35,9 @@ export function buildMetadata(item: ScrobbleItem): Metadata | undefined {
   if (item.audioLanguage) {
     m.audio_language = item.audioLanguage
   }
+  if (item.audioChannels) {
+    m.audio_channels = item.audioChannels
+  }
   return Object.keys(m).length ? m : undefined
 }
 
@@ -60,6 +63,9 @@ export function buildPayload(item: ScrobbleItem): ScrobblePayload {
     progress: clampPercent(item.percent),
   }
 
+  if (item.dubTeam) {
+    base.dub_team = item.dubTeam
+  }
   if (isEpisode(item)) {
     return Object.assign(base, {
       show: assignDefined(
@@ -75,7 +81,8 @@ export function buildPayload(item: ScrobbleItem): ScrobblePayload {
         {},
         {
           season: item.season,
-          number: item.episode,
+          number: item.season == null ? undefined : item.episode,
+          number_abs: item.season == null ? item.episode : undefined,
           title: item.episodeTitle,
           runtime: item.runtimeMinutes,
           metadata: meta,

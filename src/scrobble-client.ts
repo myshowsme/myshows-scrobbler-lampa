@@ -5,7 +5,7 @@
 import type { ScrobbleClient, ScrobblePayload, SettingsReader } from './types'
 
 export function createScrobbleClient(settings: SettingsReader): ScrobbleClient {
-  function request(method: string, path: string, body?: ScrobblePayload): Promise<unknown> {
+  async function request(method: string, path: string, body?: ScrobblePayload): Promise<unknown> {
     const token = settings.token
     if (!token) {
       return Promise.reject({ status: 0, message: 'no token' })
@@ -18,16 +18,24 @@ export function createScrobbleClient(settings: SettingsReader): ScrobbleClient {
       opts.body = JSON.stringify(body)
     }
 
-    return fetch(settings.baseUrl + path, opts).then(function (res) {
+    // A stalled connection would otherwise block every later item in the FIFO.
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    if (controller) {
+      opts.signal = controller.signal
+    }
+    const timer = controller ? setTimeout(() => controller.abort(), 20000) : undefined
+    try {
+      const res = await fetch(settings.baseUrl + path, opts)
       if (res.ok) {
-        return res.json().catch(function () {
+        return await res.json().catch(function () {
           return {}
         })
       }
-      return res.text().then(function (text) {
-        throw { status: res.status, message: text || 'HTTP ' + res.status }
-      })
-    })
+      const text = await res.text().catch(() => '')
+      throw { status: res.status, message: text || 'HTTP ' + res.status }
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   return {

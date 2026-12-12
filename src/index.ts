@@ -3,6 +3,7 @@
 // modules; this file is just composition + host event wiring.
 
 import { PLUGIN_ID, STORAGE, VERSION } from './config'
+import { createOutbox } from './outbox'
 import { log } from './log'
 import { createPlayerAdapter } from './player-adapter'
 import {
@@ -27,15 +28,21 @@ function main(): void {
   log('script loaded, version', VERSION)
 
   const client = createScrobbleClient(settings)
+  const ui = createSettingsUi({ settings, client })
+  const outbox = createOutbox(client, ui.report)
   const session = createSessionController({
     settings,
-    client,
+    client: outbox,
     now: () => Date.now(),
     showNoty: (message) => Lampa.Noty.show(message),
     log,
   })
   const adapter = createPlayerAdapter(session)
-  const ui = createSettingsUi({ settings, client })
+  function resetPlayback() {
+    adapter.reset()
+    session.abort()
+    outbox.reset()
+  }
 
   // Several events can announce the same switch (and some fire before the
   // account object is updated) — resync only when the id actually changed.
@@ -49,7 +56,7 @@ function main(): void {
     log('profile switch, id', pid || '(none)')
     lastSyncedProfile = pid
     // The previous profile's session must not be closed with the new token.
-    session.abort()
+    resetPlayback()
     adoptBaseSettings()
     ensureProfileKeys()
     syncProfileToBase()
@@ -79,6 +86,7 @@ function main(): void {
 
     ui.register()
     adapter.init()
+    window.addEventListener('online', outbox.flush)
 
     // Keep the settings "Состояние" row in sync when the stored status changes
     // (token check, scrobble error/recovery) while the screen is open, and
@@ -90,6 +98,9 @@ function main(): void {
         }
         if (e.name === STORAGE.status) {
           return ui.refreshStatusRow(e.value)
+        }
+        if (e.name === STORAGE.token || e.name === STORAGE.baseUrl || e.name === STORAGE.enabled) {
+          resetPlayback()
         }
         mirrorToProfile(e.name, e.value)
       })

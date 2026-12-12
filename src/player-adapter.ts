@@ -18,10 +18,11 @@ import {
 } from './player-parse'
 import type { PlaylistEntry } from './player-parse'
 import { settings } from './settings'
-import type { ScrobbleItem, SessionController } from './types'
+import type { Card, ScrobbleItem, SessionController } from './types'
 import { clampPercent, mapResolution } from './utils'
 
 interface PlaybackContext {
+  card: Card
   hash: unknown
   raw: Record<string, any>
   /** playback happens in an external player ('external' event) */
@@ -34,11 +35,23 @@ interface PlaybackContext {
   marked: Record<number, boolean>
 }
 
-export function createPlayerAdapter(session: SessionController): { init(): void } {
+export function createPlayerAdapter(session: SessionController): { init(): void; reset(): void } {
   let lastPercent = 0
   let lastDuration = 0
   let lastAudioLang: string | undefined
   let activeContext: PlaybackContext | null = null
+
+  let lastChannels: string | undefined
+  let closeTimer: ReturnType<typeof setTimeout> | undefined
+  function reset() {
+    clearTimeout(closeTimer)
+    closeTimer = undefined
+    activeContext = null
+    lastDuration = 0
+    lastAudioLang = undefined
+    lastChannels = undefined
+    lastPercent = 0
+  }
 
   function readVideoEl(): { duration?: number; videoHeight?: number } | null {
     try {
@@ -67,19 +80,25 @@ export function createPlayerAdapter(session: SessionController): { init(): void 
   }
 
   function buildItem(percent: number): ScrobbleItem {
-    const card = readCard()
-    const ep = readEpisode(activeContext && activeContext.raw)
+    const card = activeContext?.card || readCard()
+    const launch = activeContext?.playlist[activeContext.launchIndex]
+    const ep = launch
+      ? { season: launch.season, episode: launch.episode, episodeTitle: launch.title }
+      : readEpisode(activeContext?.raw)
     // Treat as an episode only when we actually have an episode number.
     const asEpisode = ep.episode != null
-    const v = readVideoEl()
+    const v = activeContext?.external ? null : readVideoEl()
     const duration = (v && v.duration) || lastDuration || 0
     return {
       card,
-      season: asEpisode ? (ep.season != null ? ep.season : 1) : undefined,
+      season: asEpisode ? ep.season : undefined,
+      audioChannels: lastChannels,
+      dubTeam:
+        typeof activeContext?.raw.dub_team === 'string' ? activeContext.raw.dub_team : undefined,
       episode: asEpisode ? ep.episode : undefined,
       episodeTitle: ep.episodeTitle,
       percent,
-      runtimeMinutes: duration > 0 ? Math.round(duration / 60) : undefined,
+      runtimeMinutes: isFinite(duration) && duration >= 30 ? Math.round(duration / 60) : undefined,
       resolution: mapResolution(v && v.videoHeight),
       audioLanguage: lastAudioLang || undefined,
     }
@@ -113,7 +132,9 @@ export function createPlayerAdapter(session: SessionController): { init(): void 
     }
 
     let from = ctx.launchIndex
-    if (from < 0 || from > idx) {
+    // A delayed TorrServer refresh can include an unrelated playlist entry.
+    // Only the reported episode has evidence of playback after destruction.
+    if (closeTimer !== undefined || from < 0 || from > idx) {
       from = idx
     }
 
@@ -144,7 +165,7 @@ export function createPlayerAdapter(session: SessionController): { init(): void 
     log('external return: marking', queue.length, 'episode(s)')
     const step = (): void => {
       const next = queue.shift()
-      if (!next) {
+      if (!next || ctx !== activeContext) {
         return
       }
       const item = buildItem(next.percent)
@@ -162,12 +183,15 @@ export function createPlayerAdapter(session: SessionController): { init(): void 
     // external ones (Android/webOS/etc); only one fires per playback.
     function onPlaybackBegin(data: Record<string, any>, external: boolean): void {
       try {
+        reset()
         data = data || {}
         const card =
           data.card ||
           (Lampa.Activity.active &&
             Lampa.Activity.active() &&
-            (Lampa.Activity.active().card || Lampa.Activity.active().movie))
+            (Lampa.Activity.active().card_data ||
+              Lampa.Activity.active().card ||
+              Lampa.Activity.active().movie))
         if (card) {
           Lampa.Storage.set(LAST_CARD_KEY, card)
         }
@@ -176,18 +200,25 @@ export function createPlayerAdapter(session: SessionController): { init(): void 
         const resume =
           data.timeline && typeof data.timeline.percent === 'number' ? data.timeline.percent : 0
 
-        activeContext = { hash, raw: data, external, playlist: [], launchIndex: -1, marked: {} }
+        activeContext = {
+          card: card ? normalizeCard(card) : readCard(),
+          hash,
+          raw: data,
+          external,
+          playlist: [],
+          launchIndex: -1,
+          marked: {},
+        }
         lastPercent = resume
 
-        const item = buildItem(resume)
-
         if (external) {
-          activeContext.playlist = normalizePlaylist(data.playlist, item.card || {}, (source) =>
+          activeContext.playlist = normalizePlaylist(data.playlist, activeContext.card, (source) =>
             Lampa.Utils.hash(source),
           )
           activeContext.launchIndex = playlistIndexOf(activeContext.playlist, hash, data)
         }
 
+        const item = buildItem(resume)
         log('player begin', item)
         session.play(item)
       } catch (e) {
@@ -207,7 +238,7 @@ export function createPlayerAdapter(session: SessionController): { init(): void 
     if (Lampa.PlayerVideo && Lampa.PlayerVideo.listener) {
       Lampa.PlayerVideo.listener.follow('timeupdate', function (e: Record<string, any>) {
         try {
-          if (!e || !e.duration || e.current == null) {
+          if (activeContext?.external || !e || !e.duration || e.current == null) {
             return
           }
           lastDuration = e.duration
@@ -224,12 +255,23 @@ export function createPlayerAdapter(session: SessionController): { init(): void 
       // Audio tracks: remember the selected track's language.
       Lampa.PlayerVideo.listener.follow('tracks', function (e: Record<string, any>) {
         try {
+          if (!activeContext || activeContext.external) {
+            return
+          }
+          lastChannels = undefined
+          lastAudioLang = undefined
           const tracks = e && e.tracks
           if (!tracks || !tracks.length) {
             return
           }
           for (let i = 0; i < tracks.length; i++) {
             if (tracks[i] && (tracks[i].selected || tracks[i].enabled)) {
+              const channels = String(tracks[i].channels || '')
+              lastChannels = /^(?:1\.0|[2-4]\.[01]|[57]\.1(?:\.[24])?|5\.0|6\.1|9\.1|10\.1)$/.test(
+                channels,
+              )
+                ? channels
+                : undefined
               lastAudioLang = normalizeLang(tracks[i].language || tracks[i].lang)
               return
             }
@@ -250,7 +292,7 @@ export function createPlayerAdapter(session: SessionController): { init(): void 
         try {
           const road = e && e.data && e.data.road
           const hash = e && e.data && e.data.hash
-          if (!road || typeof road.percent !== 'number') {
+          if (!road || typeof road.percent !== 'number' || !isFinite(road.percent)) {
             return
           }
           // no session, or a tick for a different file
@@ -265,7 +307,16 @@ export function createPlayerAdapter(session: SessionController): { init(): void 
               return
             }
           }
-          if (activeContext.hash && hash && activeContext.hash !== hash) {
+          if (
+            activeContext.hash != null &&
+            (hash == null || String(activeContext.hash) !== String(hash))
+          ) {
+            return
+          }
+          if (
+            activeContext.hash == null &&
+            (closeTimer !== undefined || activeContext.playlist.length)
+          ) {
             return
           }
           lastPercent = road.percent
@@ -277,14 +328,28 @@ export function createPlayerAdapter(session: SessionController): { init(): void 
     }
 
     Lampa.Player.listener.follow('destroy', function () {
-      try {
-        session.finish(buildItem(lastPercent))
-      } catch (e) {
-        log('destroy handler error', e)
+      const ctx = activeContext
+      if (!ctx) {
+        return
       }
-      activeContext = null
+      function close() {
+        if (activeContext !== ctx) {
+          return
+        }
+        try {
+          session.finish(buildItem(lastPercent))
+        } finally {
+          reset()
+        }
+      }
+      if (ctx.external && (ctx.hash != null || ctx.playlist.length)) {
+        clearTimeout(closeTimer)
+        closeTimer = setTimeout(close, 60000)
+      } else {
+        close()
+      }
     })
   }
 
-  return { init }
+  return { init, reset }
 }

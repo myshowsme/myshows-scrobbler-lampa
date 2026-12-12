@@ -32,6 +32,17 @@ export function createSettingsUi(deps: SettingsUiDeps) {
   // Lampa renders `type:'static'` params WITHOUT a data-name attribute, so we
   // keep the element itself and patch it in place rather than re-query the DOM.
   let statusRow: any = null
+  let diagnosticRow: any = null
+  let diagnostic = ''
+  function report(text: string) {
+    diagnostic = text || 'Нет данных'
+    try {
+      diagnosticRow?.find('.settings-param__descr').text(diagnostic)
+    } catch {
+      // Some Lampa builds dispose the row when leaving settings.
+      diagnosticRow = null
+    }
+  }
 
   function refreshStatusRow(code: ConnectionStatus | string): void {
     if (!statusRow) {
@@ -46,8 +57,15 @@ export function createSettingsUi(deps: SettingsUiDeps) {
 
   // Validate the token via GET /check and update status.
   // notify=true also shows a toast (used from the token field onChange).
+  let checkId = 0
   function checkToken(notify: boolean): void {
+    const requestId = ++checkId
+    const token = settings.token
+    const url = settings.baseUrl
+    const stale = () =>
+      checkId !== requestId || token !== settings.token || url !== settings.baseUrl
     if (!settings.token) {
+      settings.setStatus('')
       if (notify) {
         Lampa.Noty.show('MyShows: токен не задан')
       }
@@ -58,12 +76,18 @@ export function createSettingsUi(deps: SettingsUiDeps) {
     }
     client.check().then(
       function () {
+        if (stale()) {
+          return
+        }
         settings.setStatus('ok')
         if (notify) {
           Lampa.Noty.show('MyShows: токен работает ✓')
         }
       },
       function (err: any) {
+        if (stale()) {
+          return
+        }
         const bad = err && (err.status === 401 || err.status === 403)
         settings.setStatus(bad ? 'invalid' : 'error')
         if (notify) {
@@ -79,6 +103,15 @@ export function createSettingsUi(deps: SettingsUiDeps) {
   function register(): void {
     Lampa.SettingsApi.addComponent({ component: PLUGIN_ID, name: 'MyShows', icon: ICON })
 
+    Lampa.SettingsApi.addParam({
+      component: PLUGIN_ID,
+      param: { name: 'myshows_last_view', type: 'static' },
+      field: { name: 'Последняя отправка', description: 'Нет данных' },
+      onRender(item: any) {
+        diagnosticRow = item
+        report(diagnostic)
+      },
+    })
     // Connection status row (read-only). Reflects the last GET /check or
     // scrobble result; refreshed live via the Storage listener in start().
     Lampa.SettingsApi.addParam({
@@ -130,7 +163,7 @@ export function createSettingsUi(deps: SettingsUiDeps) {
       param: {
         name: STORAGE.threshold,
         type: 'select',
-        values: { 50: '50%', 60: '60%', 70: '70%', 80: '80%', 90: '90%', 95: '95%' },
+        values: { 80: '80%', 90: '90%', 95: '95%' },
         default: String(DEFAULT_THRESHOLD),
       },
       field: { name: 'Порог «просмотрено»', description: 'С какого % засчитывать просмотр' },
@@ -155,8 +188,9 @@ export function createSettingsUi(deps: SettingsUiDeps) {
         placeholder: DEFAULT_BASE_URL,
       },
       field: { name: 'Адрес API', description: 'Базовый URL scrobble API (для тестов/self-host)' },
+      onChange: () => checkToken(true),
     })
   }
 
-  return { register, checkToken, refreshStatusRow }
+  return { report, register, checkToken, refreshStatusRow }
 }
