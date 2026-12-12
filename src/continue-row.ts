@@ -1,5 +1,5 @@
 import { STORAGE } from './config'
-import { ICON } from './logo'
+import { WORDMARK } from './logo'
 import { profileId } from './profiles'
 import type { SettingsReader } from './types'
 
@@ -219,9 +219,10 @@ export function createContinueRow(settings: SettingsReader, progress: () => Prom
                     if (heading) {
                       const logo = document.createElement('span')
                       logo.style.cssText =
-                        'display:inline-block;vertical-align:middle;width:1.35em;margin-right:.45em;color:#ff354b'
-                      logo.innerHTML = ICON
-                      heading.insertBefore(logo, heading.firstChild)
+                        'display:inline-block;vertical-align:middle;width:5.47em;height:1.2em;color:#ff354b'
+                      logo.innerHTML = WORDMARK
+                      heading.textContent = 'Продолжить просмотр · '
+                      heading.appendChild(logo)
                     }
                   } else {
                     this.html.hidden = true
