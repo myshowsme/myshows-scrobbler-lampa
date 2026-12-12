@@ -1,4 +1,5 @@
 import { STORAGE } from './config'
+import { ICON } from './logo'
 import { profileId } from './profiles'
 import type { SettingsReader } from './types'
 
@@ -8,6 +9,7 @@ interface Title {
   year?: number
 }
 interface ProgressItem {
+  source_app?: string
   progress: number
   movie?: Title
   show?: Title
@@ -104,6 +106,23 @@ async function lookup(item: ProgressItem, valid: () => boolean): Promise<Card | 
   }
 }
 
+function sourceName(value?: string) {
+  if (typeof value !== 'string') {
+    return ''
+  }
+  const name = value.trim().toLowerCase()
+  switch (name) {
+    case 'browser':
+    case 'extension':
+    case 'browser-extension':
+      return 'Браузер'
+    case 'mpv':
+      return 'mpv'
+    default:
+      return name.charAt(0).toUpperCase() + name.slice(1, 24)
+  }
+}
+
 function decorate(card: Card, item: ProgressItem) {
   const episode = item.episode
   const number = episode?.number_abs
@@ -111,7 +130,9 @@ function decorate(card: Card, item: ProgressItem) {
     : episode?.season != null && episode.number != null
       ? 'S' + episode.season + 'E' + episode.number
       : ''
-  const label = (number ? number + ' · ' : '') + Math.floor(item.progress) + '%'
+  const label = [Math.floor(item.progress) + '%', sourceName(item.source_app)]
+    .filter(Boolean)
+    .join(' · ')
   return {
     ...card,
     source: 'tmdb',
@@ -119,15 +140,32 @@ function decorate(card: Card, item: ProgressItem) {
     params: {
       emit: {
         onCreate(this: View) {
-          const age = this.html.querySelector('.card__age')
-          if (age) {
-            age.textContent = label
-          } else {
-            const caption = document.createElement('div')
+          const poster = this.html.querySelector('.card__view')
+          if (poster) {
+            const track = document.createElement('div')
+            track.style.cssText =
+              'position:absolute;z-index:5;left:6%;right:6%;bottom:.75em;height:.32em;border-radius:1em;background:#ffffff65;box-shadow:0 0 .4em #000;pointer-events:none'
+            const fill = document.createElement('div')
+            fill.style.cssText = 'height:100%;border-radius:inherit;background:#ff354b'
+            fill.style.width = item.progress + '%'
+            track.appendChild(fill)
+            poster.appendChild(track)
+            if (number) {
+              const badge = document.createElement('div')
+              badge.textContent = number
+              badge.style.cssText =
+                'position:absolute;z-index:5;bottom:1.55em;left:6%;padding:.22em .5em;background:rgba(12,13,16,.9);color:white;border-radius:.32em;font-weight:700;pointer-events:none'
+              poster.appendChild(badge)
+            }
+          }
+          let caption = this.html.querySelector<HTMLElement>('.card__age')
+          if (!caption) {
+            caption = document.createElement('div')
             caption.className = 'card__age'
-            caption.textContent = label
             this.html.appendChild(caption)
           }
+          caption.textContent = !poster && number ? number + ' · ' + label : label
+          caption.style.fontSize = '.95em'
         },
       },
     },
@@ -177,6 +215,14 @@ export function createContinueRow(settings: SettingsReader, progress: () => Prom
                 onCreate(this: View) {
                   if (valid()) {
                     views.push(this.html)
+                    const heading = this.html.querySelector('.items-line__title')
+                    if (heading) {
+                      const logo = document.createElement('span')
+                      logo.style.cssText =
+                        'display:inline-block;vertical-align:middle;width:1.35em;margin-right:.45em;color:#ff354b'
+                      logo.innerHTML = ICON
+                      heading.insertBefore(logo, heading.firstChild)
+                    }
                   } else {
                     this.html.hidden = true
                   }

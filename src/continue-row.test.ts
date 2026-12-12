@@ -36,12 +36,14 @@ it('falls back to IMDb and reloads a stale line on remote focus', async () => {
     { movie: { ids: { tmdb: '7', imdb: 'tt007' } }, progress: 10 },
   ])
   get.mockImplementationOnce((_path, _params, _ok, fail) => fail())
-  get.mockImplementationOnce((_path, _params, ok) => ok({ movie_results: [{ id: 8, title: 'Film' }] }))
+  get.mockImplementationOnce((_path, _params, ok) =>
+    ok({ movie_results: [{ id: 8, title: 'Film' }] }),
+  )
   load()
   await vi.waitFor(() => expect(done).toHaveBeenCalledOnce())
   const line = done.mock.calls[0]![0]
   expect(line.results[0].id).toBe(8)
-  const view = { html: { hidden: false } }
+  const view = { html: { hidden: false, querySelector: () => null } }
   Lampa.Activity = { replace: vi.fn() }
   line.params.emit.onCreate.call(view)
   row.invalidate()
@@ -52,7 +54,12 @@ it('falls back to IMDb and reloads a stale line on remote focus', async () => {
 
 it('keeps API order and displays episode and percent without modifying the title', async () => {
   const { get, load, done } = setup([
-    { show: { ids: { imdb: 'tt123' } }, episode: { season: 0, number: 4 }, progress: 42.5 },
+    {
+      show: { ids: { imdb: 'tt123' } },
+      episode: { season: 0, number: 4 },
+      progress: 42.5,
+      source_app: 'browser',
+    },
     { movie: { ids: { tmdb: '2' } }, progress: 21 },
   ])
   load()
@@ -66,9 +73,16 @@ it('keeps API order and displays episode and percent without modifying the title
   await vi.waitFor(() => expect(done).toHaveBeenCalledOnce())
   const cards = done.mock.calls[0]![0].results
   expect(cards.map((card: { title: string }) => card.title)).toEqual(['Series', 'Movie'])
-  const age = { textContent: '' }
-  cards[0].params.emit.onCreate.call({ html: { querySelector: () => age } })
-  expect(age.textContent).toBe('S0E4 · 42%')
+  const age = { textContent: '', style: {} }
+  const poster = { appendChild: vi.fn() }
+  vi.stubGlobal('document', { createElement: () => ({ style: {}, appendChild: vi.fn() }) })
+  const html = { querySelector: (selector: string) => (selector === '.card__view' ? poster : age) }
+  cards[0].params.emit.onCreate.call({ html })
+  expect(age.textContent).toBe('42% · Браузер')
+  expect(poster.appendChild.mock.calls[0]![0].appendChild.mock.calls[0][0].style.width).toBe(
+    '42.5%',
+  )
+  expect(poster.appendChild.mock.calls[1]![0].textContent).toBe('S0E4')
 })
 
 it('does not request history without opt-in or token', () => {
