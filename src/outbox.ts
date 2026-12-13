@@ -12,17 +12,27 @@ interface Event {
 // Only collapse queued heartbeats for the same title and episode. External
 // playlists can interleave unrelated sessions on the same connection.
 function sameItem(a: ScrobblePayload, b: ScrobblePayload) {
-  const identity = ({ movie, show, episode }: ScrobblePayload) =>
-    JSON.stringify([
-      movie ? 'movie' : 'show',
-      movie?.ids || show?.ids,
-      movie?.title || show?.title,
-      movie?.year || show?.year,
-      episode?.season,
-      episode?.number,
-      episode?.number_abs,
-    ])
-  return identity(a) === identity(b)
+  if (
+    !!a.movie !== !!b.movie ||
+    a.episode?.season !== b.episode?.season ||
+    a.episode?.number !== b.episode?.number ||
+    a.episode?.number_abs !== b.episode?.number_abs
+  ) {
+    return false
+  }
+  const left = a.movie || a.show
+  const right = b.movie || b.show
+  if (!left || !right) {
+    return false
+  }
+  for (const key of ['tmdb', 'imdb', 'tvdb', 'kinopoisk'] as const) {
+    const x = left.ids[key]
+    const y = right.ids[key]
+    if (x && y) {
+      return x === y
+    }
+  }
+  return !!left.title && left.title === right.title && left.year === right.year
 }
 
 export function createOutbox(client: ScrobbleClient, report: (text: string) => void) {
@@ -48,7 +58,7 @@ export function createOutbox(client: ScrobbleClient, report: (text: string) => v
   }
 
   async function flush() {
-    if (sending || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    if (sending) {
       return
     }
     clearTimeout(timer)
@@ -56,6 +66,9 @@ export function createOutbox(client: ScrobbleClient, report: (text: string) => v
     sending = true
     const owner = generation
     while (pending.length) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        break
+      }
       const now = Date.now()
       // A delayed stop holds back only later events for the same title/episode.
       const blocked: Event[] = []

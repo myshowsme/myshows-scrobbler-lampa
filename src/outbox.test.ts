@@ -154,7 +154,7 @@ it('logs short server diagnostics without echoing credentials', async () => {
     baseUrl: '',
     setStatus: vi.fn(),
   })
-  for (const message of ['bad episode', 'bad secret123', 'Bearer abc']) {
+  for (const message of ['bad episode', 'bad secret123', 'Bearer abc', 'Name: Example Person']) {
     vi.stubGlobal('fetch', async () => ({
       ok: false,
       status: 400,
@@ -163,4 +163,29 @@ it('logs short server diagnostics without echoing credentials', async () => {
     await expect(client.check()).rejects.toMatchObject({ status: 400 })
   }
   expect(output.mock.calls).toEqual([['[MyShows]', 'HTTP', 400, 'bad episode']])
+})
+
+it('orders retries by shared id across localized titles', async () => {
+  const { queue, send } = setup()
+  send.mockRejectedValueOnce({ status: 503 })
+  await queue.stop({ ...payload(95), movie: { title: 'Dune', ids: { tmdb: '7' } } })
+  await queue.start({ ...payload(0), movie: { title: 'Дюна', ids: { tmdb: '7', imdb: 'tt123' } } })
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(send.mock.calls.map(([p]) => p.progress)).toEqual([95, 95, 0])
+})
+it('waits for online when connectivity drops during a request', async () => {
+  const { queue, send } = setup()
+  const network = { onLine: true }
+  vi.stubGlobal('navigator', network)
+  send.mockImplementationOnce(async () => {
+    network.onLine = false
+    throw { status: 0 }
+  })
+  await queue.stop(payload(90))
+  await queue.start(payload(0, 'Other'))
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(send).toHaveBeenCalledTimes(1)
+  network.onLine = true
+  await queue.flush()
+  expect(send.mock.calls.map(([p]) => p.progress)).toEqual([90, 90, 0])
 })
