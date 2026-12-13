@@ -1,3 +1,4 @@
+import { VERSION } from './config'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createOutbox } from './outbox'
 import { createSessionController } from './session-controller'
@@ -28,6 +29,7 @@ afterEach(() => {
 
 const payload = (progress: number, title = 'X') => ({
   source_app: 'lampa',
+  app_version: VERSION,
   movie: { title, ids: {} },
   progress,
 })
@@ -84,4 +86,29 @@ it('skips malformed requests and sends the next item without waiting', async () 
   await vi.advanceTimersByTimeAsync(60000)
   expect(send).toHaveBeenCalledTimes(2)
   expect(report).toHaveBeenLastCalledWith('X · 93% · досмотрено · точное совпадение')
+})
+
+it.each([
+  [429, 1],
+  [408, 1],
+  [500, 3],
+  [0, 3],
+])('bounds retries for status %s', async (status, attempts) => {
+  const { send, queue } = setup()
+  send.mockRejectedValue({ status })
+  await queue.stop(payload(95))
+  await vi.runAllTimersAsync()
+  expect(send).toHaveBeenCalledTimes(attempts)
+})
+
+it('preserves queued stops when starts overflow', async () => {
+  const { send, queue } = setup()
+  send.mockRejectedValueOnce({ status: 503 })
+  await queue.start(payload(0))
+  await queue.stop(payload(90))
+  for (let i = 0; i < 100; i++) {
+    await queue.start(payload(1, String(i)))
+  }
+  await vi.runAllTimersAsync()
+  expect(send.mock.calls.some(([p]) => p.progress === 90)).toBe(true)
 })

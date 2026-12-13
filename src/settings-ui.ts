@@ -162,6 +162,9 @@ export function createSettingsUi(deps: SettingsUiDeps) {
         name: 'Токен MyShows',
         description: 'Bearer-токен из профиля MyShows (проверяется при вводе)',
       },
+      onRender(item: any) {
+        item.find('.settings-param__value').hide()
+      },
       // Auto-check the token whenever it changes.
       onChange: function () {
         checkToken(true)

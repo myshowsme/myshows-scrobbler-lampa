@@ -59,7 +59,7 @@ it('recognizes the external launch by hash and limits late updates to the matchi
 
 it('forgets pending events on profile reset and scopes track metadata to one playback', () => {
   const { session, emit, adapter } = setup()
-  emit('start', { card: { title: 'Film 2' }, title: 'Film 2', dub_team: 'Team' })
+  emit('start', { card: { title: 'Film 2' }, title: 'Film 2', voice_name: 'Team' })
   emit('tracks', { tracks: [{ selected: true, language: 'rus', channels: '5.1' }] })
   emit('timeupdate', { current: 60, duration: 600 })
   expect(buildPayload(session.progress.mock.calls[0]![0])).toMatchObject({
@@ -80,4 +80,32 @@ it('keeps explicit absolute numbers and distinguishes season zero from S00E00', 
   expect(readEpisode({ number_abs: 45, title: 'S1E2' }).episode).toBe(45)
   expect(readEpisode({ title: 'S00E03 - Special' })).toMatchObject({ season: 0, episode: 3 })
   expect(readEpisode({ title: 'Dune 2', season: 0, episode: 0 }).episode).toBeUndefined()
+})
+
+it('sends only observed playlist entries and expires without destroy', () => {
+  const { session, emit } = setup()
+  const playlist = [1, 2, 3].map((episode) => ({ season: 1, episode, timeline: { hash: episode } }))
+  emit('external', { card: { name: 'Series' }, timeline: { hash: 1 }, playlist })
+  const tick = (percent: number) => emit('update', { data: { hash: 3, road: { percent } } })
+  tick(40)
+  tick(40)
+  tick(91)
+  tick(93)
+  expect(session.markEpisode.mock.calls.map(([item]) => [item.episode, item.percent])).toEqual([
+    [3, 40],
+    [3, 91],
+  ])
+  expect(session.progress).not.toHaveBeenCalled()
+  vi.advanceTimersByTime(6 * 3600000)
+  emit('update', { data: { hash: 1, road: { percent: 96 } } })
+  expect(session.progress).not.toHaveBeenCalled()
+})
+
+it('handles release names and skips unidentified series', () => {
+  const { session, emit } = setup()
+  const card = { original_name: 'Frieren', number_of_seasons: 1 }
+  emit('start', { card, title: 'Frieren - 12 [1080p].mkv' })
+  expect(buildPayload(session.play.mock.calls[0]![0]).episode?.number_abs).toBe(12)
+  emit('start', { card, title: 'Unknown.mkv' })
+  expect(session.play).toHaveBeenCalledTimes(1)
 })

@@ -221,7 +221,16 @@ export function readEpisode(data: Raw | null | undefined): EpisodeInfo {
   data = data || {}
   const title = data.title || data.name
   let season = toNum(firstDefined(data.season_number, data.season))
-  const absolute = toNum(data.number_abs)
+  // Some providers supply an absolute number, others only a release filename.
+  const filename = String(data.filename || data.file_name || title || '')
+  const sequence = filename.match(
+    /\s[-–]\s*(\d{1,3}|1[0-8]\d\d)(?:v\d+)?(?:\s*\[[^\]]+\])*\.(?:mkv|mp4|avi|webm)$/i,
+  )
+  const absolute =
+    toNum(data.number_abs) ||
+    (data.episode_number == null && data.episode == null && data.num == null && season == null
+      ? toNum(sequence?.[1])
+      : undefined)
   let episode = toNum(firstDefined(data.episode_number, data.episode, data.num))
   if (absolute && absolute > 0 && (season == null || !episode)) {
     return { episode: absolute, episodeTitle: title }

@@ -2,7 +2,7 @@
 // `card` is a normalized TMDB-ish object from the playerAdapter.
 // No Lampa, no side effects — the primary Vitest target.
 
-import { SOURCE_APP } from './config'
+import { SOURCE_APP, VERSION } from './config'
 import { clampPercent } from './utils'
 import type { Card, Ids, Metadata, ScrobbleItem, ScrobblePayload } from './types'
 
@@ -60,6 +60,7 @@ export function buildPayload(item: ScrobbleItem): ScrobblePayload {
   const meta = buildMetadata(item)
   const base: ScrobblePayload = {
     source_app: SOURCE_APP,
+    app_version: VERSION,
     progress: clampPercent(item.percent),
   }
 

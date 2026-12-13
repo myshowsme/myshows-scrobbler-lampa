@@ -206,7 +206,7 @@ export function createSessionController(deps: SessionDeps): SessionController {
         stopped: false,
         errors: 0,
         intervalMs: HEARTBEAT_MS,
-        lastBeat: 0,
+        lastBeat: now(),
       }
       log('start', sig)
       const owner = generation
@@ -225,7 +225,7 @@ export function createSessionController(deps: SessionDeps): SessionController {
     },
 
     // Called repeatedly with the latest percent (timeline ticks / polling).
-    progress(item) {
+    progress(item, external = false) {
       if (!active() || !current || current.stopped) {
         return
       }
@@ -241,7 +241,7 @@ export function createSessionController(deps: SessionDeps): SessionController {
       }
 
       // Otherwise throttle the /pause heartbeat.
-      if (nowMs - current.lastBeat >= current.intervalMs) {
+      if (nowMs - current.lastBeat >= (external ? HEARTBEAT_RETRY_MS : current.intervalMs)) {
         current.lastBeat = nowMs
         const owner = generation
         client.pause(buildPayload(item)).then(
@@ -279,9 +279,7 @@ export function createSessionController(deps: SessionDeps): SessionController {
       current = null
     },
 
-    // One-shot /start -> /stop pair outside the regular session (an episode
-    // finished inside an external player). The caller checks the threshold;
-    // the /stop retry mirrors the in-session stop().
+    // A separate playback update from an external playlist.
     markEpisode(item, done) {
       const settle = (): void => {
         if (done) {
@@ -293,6 +291,23 @@ export function createSessionController(deps: SessionDeps): SessionController {
       }
       const payload = buildPayload(item)
       const owner = generation
+      if (payload.progress < settings.threshold) {
+        client.pause(payload).then(
+          () => {
+            if (owner === generation) {
+              onAccepted()
+              settle()
+            }
+          },
+          (error) => {
+            if (owner === generation) {
+              onError(error)
+              settle()
+            }
+          },
+        )
+        return
+      }
       log('mark', signatureOf(item), clampPercent(item.percent) + '%')
       client.start(payload).then(
         () => {
