@@ -154,7 +154,23 @@ it('logs short server diagnostics without echoing credentials', async () => {
     baseUrl: '',
     setStatus: vi.fn(),
   })
-  for (const message of ['bad episode', 'bad secret123', 'Bearer abc', 'Name: Example Person']) {
+  const allowed = [
+    'bad episode',
+    'invalid request body',
+    'movie or show+episode required',
+    'movie: at least one id or title required',
+    'show: at least one id or title required',
+    'episode: at least one id, title, season+number, or absolute number required',
+    'invalid limit, expected 1..100',
+  ]
+  for (const message of [
+    ...allowed,
+    'invalid request body: secret123',
+    'invalid request body: private',
+    'bad secret123',
+    'Bearer abc',
+    'Name: Example Person',
+  ]) {
     vi.stubGlobal('fetch', async () => ({
       ok: false,
       status: 400,
@@ -162,7 +178,7 @@ it('logs short server diagnostics without echoing credentials', async () => {
     }))
     await expect(client.check()).rejects.toMatchObject({ status: 400 })
   }
-  expect(output.mock.calls).toEqual([['[MyShows]', 'HTTP', 400, 'bad episode']])
+  expect(output.mock.calls).toEqual(allowed.map((message) => ['[MyShows]', 'HTTP', 400, message]))
 })
 
 it('orders retries by shared id across localized titles', async () => {

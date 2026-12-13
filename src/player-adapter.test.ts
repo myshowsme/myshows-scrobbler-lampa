@@ -138,3 +138,24 @@ it.each(['Apollo - 13 [1080p].mkv', 'District - 9.mkv'])(
     expect(buildPayload(session.play.mock.calls[0]![0]).movie).toBeDefined()
   },
 )
+
+it.each([
+  { original_name: 'Frieren' },
+  { name: 'Frieren' },
+  { media_type: 'tv', title: 'Frieren' },
+  { type: 'series', title: 'Frieren' },
+])('recognizes compact series cards %o', (card) => {
+  const { session, emit } = setup()
+  emit('start', { card, title: 'Frieren - 12 [1080p].mkv' })
+  expect(buildPayload(session.play.mock.calls[0]![0]).episode?.number_abs).toBe(12)
+  emit('start', { card, title: 'Unknown.mkv' })
+  expect(session.play).toHaveBeenCalledTimes(1)
+})
+it.each([
+  { name: 'Apollo', original_name: 'Apollo', media_type: 'movie' },
+  { name: 'Apollo', release_date: '1995-01-01' },
+])('keeps movie aliases out of episode inference %o', (card) => {
+  const { session, emit } = setup()
+  emit('start', { card, title: 'Apollo - 13.mkv' })
+  expect(buildPayload(session.play.mock.calls[0]![0]).movie).toBeDefined()
+})
