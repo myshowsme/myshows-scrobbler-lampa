@@ -96,6 +96,9 @@ export function normalizeCard(src: Raw | null | undefined): Card {
   if (!src) {
     return {}
   }
+  const kind = src.media_type || src.type
+  const series = kind === 'tv' || kind === 'series' || kind === 'show'
+  const movie = kind === 'movie' || kind === 'film'
   const ext = src.external_ids || {}
   const date = src.release_date || src.first_air_date || ''
   return {
@@ -106,8 +109,17 @@ export function normalizeCard(src: Raw | null | undefined): Card {
     title: src.title || src.name,
     original_title: src.original_title || src.original_name,
     year: date ? parseInt(String(date).slice(0, 4), 10) : undefined,
-    // number_of_seasons is how Lampa tells a series from a movie.
-    isSeries: !!(src.number_of_seasons || src.seasons),
+    // Compact cards may omit seasons. Explicit movie types override name aliases.
+    isSeries:
+      !movie &&
+      !!(
+        series ||
+        src.number_of_seasons ||
+        src.seasons ||
+        src.original_name ||
+        src.first_air_date ||
+        (src.name && !src.title && !src.original_title && !src.release_date)
+      ),
     contentRating: extractContentRating(src),
   }
 }
