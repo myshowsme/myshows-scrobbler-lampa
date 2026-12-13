@@ -44,7 +44,18 @@ export function createPlayerAdapter(session: SessionController): { init(): void;
 
   let lastChannels: string | undefined
   let closeTimer: ReturnType<typeof setTimeout> | undefined
+  const pending = new Map<number, { timer: ReturnType<typeof setTimeout>; send: () => void }>()
+  function clearPending(flush = false) {
+    for (const entry of pending.values()) {
+      clearTimeout(entry.timer)
+      if (flush) {
+        entry.send()
+      }
+    }
+    pending.clear()
+  }
   function reset() {
+    clearPending()
     clearTimeout(closeTimer)
     closeTimer = undefined
     activeContext = null
@@ -115,35 +126,52 @@ export function createPlayerAdapter(session: SessionController): { init(): void;
     if (index < 0) {
       return false
     }
-    if (ctx.marked[index] || percent <= 0) {
-      return true
-    }
-    if (index === ctx.launchIndex) {
-      lastPercent = percent
-      session.progress(buildItem(percent), true)
-    } else {
-      const entry = ctx.playlist[index]!
-      const previous = ctx.positions[index]
-      const now = Date.now()
-      if (
-        previous &&
-        (percent <= previous.percent ||
-          (percent < settings.threshold && now - previous.time < 10000))
-      ) {
-        return true
-      }
-      ctx.positions[index] = { percent, time: now }
-      session.markEpisode({
-        ...buildItem(percent),
-        season: entry.season,
-        episode: entry.episode,
-        episodeTitle: entry.title,
-      })
-    }
-    if (percent >= settings.threshold) {
-      ctx.marked[index] = true
-    }
+    scheduleExternal(ctx, index, percent)
     return true
+  }
+
+  // External players may report just one tick. Keep the trailing tick per file.
+  function scheduleExternal(ctx: PlaybackContext, index: number, percent: number) {
+    if (ctx.marked[index] || percent <= 0) {
+      return
+    }
+    const previous = ctx.positions[index]
+    const queued = pending.get(index)
+    if (queued) {
+      clearTimeout(queued.timer)
+      pending.delete(index)
+    }
+    if (previous?.percent === percent) {
+      return
+    }
+    function send() {
+      pending.delete(index)
+      if (activeContext !== ctx) {
+        return
+      }
+      ctx.positions[index] = { percent, time: Date.now() }
+      const entry = ctx.playlist[index]
+      if (index === ctx.launchIndex || !entry) {
+        lastPercent = percent
+        session.progress(buildItem(percent), true)
+      } else {
+        session.markEpisode({
+          ...buildItem(percent),
+          season: entry.season,
+          episode: entry.episode,
+          episodeTitle: entry.title,
+        })
+      }
+      if (percent >= settings.threshold) {
+        ctx.marked[index] = true
+      }
+    }
+    const delay = previous ? previous.time + 10000 - Date.now() : 0
+    if (delay > 0 && percent < settings.threshold) {
+      pending.set(index, { timer: setTimeout(send, delay), send })
+    } else {
+      send()
+    }
   }
 
   // External launchers need not emit destroy. Expire an abandoned context
@@ -151,6 +179,7 @@ export function createPlayerAdapter(session: SessionController): { init(): void;
   function expireExternal() {
     clearTimeout(closeTimer)
     closeTimer = setTimeout(() => {
+      clearPending(true)
       session.abort()
       reset()
     }, 6 * 3600000)
@@ -162,6 +191,7 @@ export function createPlayerAdapter(session: SessionController): { init(): void;
     function onPlaybackBegin(data: Record<string, any>, external: boolean): void {
       try {
         if (activeContext?.external) {
+          clearPending(true)
           session.abort()
         }
         reset()
@@ -311,6 +341,10 @@ export function createPlayerAdapter(session: SessionController): { init(): void;
           ) {
             return
           }
+          if (activeContext.external) {
+            scheduleExternal(activeContext, -1, road.percent)
+            return
+          }
           lastPercent = road.percent
           session.progress(buildItem(road.percent), activeContext.external)
         } catch (err) {
@@ -329,6 +363,7 @@ export function createPlayerAdapter(session: SessionController): { init(): void;
           return
         }
         try {
+          clearPending(true)
           session.finish(buildItem(lastPercent))
         } finally {
           reset()

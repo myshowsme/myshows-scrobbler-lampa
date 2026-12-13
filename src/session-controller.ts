@@ -50,6 +50,7 @@ export function createSessionController(deps: SessionDeps): SessionController {
   const { settings, client, now, showNoty, log } = deps
   let current: Session | null = null
   let generation = 0
+  let authFailed = false
 
   // The outbox resolves on admission so the whole playlist can be buffered
   // offline. Only actual HTTP outcomes should update connection status.
@@ -88,6 +89,7 @@ export function createSessionController(deps: SessionDeps): SessionController {
   function onError(err: unknown): void {
     if (isAuthError(err)) {
       generation++
+      authFailed = true
     }
     if (!current) {
       settings.setStatus(isAuthError(err) ? 'invalid' : 'error')
@@ -199,6 +201,7 @@ export function createSessionController(deps: SessionDeps): SessionController {
         controller.finish(current.item)
       } // close previous
 
+      authFailed = false
       current = {
         signature: sig,
         item,
@@ -241,7 +244,7 @@ export function createSessionController(deps: SessionDeps): SessionController {
       }
 
       // Otherwise throttle the /pause heartbeat.
-      if (nowMs - current.lastBeat >= (external ? HEARTBEAT_RETRY_MS : current.intervalMs)) {
+      if (external || nowMs - current.lastBeat >= current.intervalMs) {
         current.lastBeat = nowMs
         const owner = generation
         client.pause(buildPayload(item)).then(
@@ -286,7 +289,7 @@ export function createSessionController(deps: SessionDeps): SessionController {
           done()
         }
       }
-      if (!active()) {
+      if (!active() || authFailed) {
         return settle()
       }
       const payload = buildPayload(item)
