@@ -173,7 +173,7 @@ export function normalizePlaylist(
   // Lampa hashes '' when both are missing, so no further fallback here.
   const original = card.original_title || ''
   for (const el of list) {
-    const ep = readEpisode(el || {})
+    const ep = readEpisode(el || {}, card.isSeries)
     if (ep.episode == null || ep.episode <= 0) {
       continue
     }
@@ -194,6 +194,7 @@ export function playlistIndexOf(
   playlist: PlaylistEntry[],
   hash: unknown,
   data: Raw | null | undefined,
+  isSeries = false,
 ): number {
   if (hash != null) {
     for (let i = 0; i < playlist.length; i++) {
@@ -202,7 +203,7 @@ export function playlistIndexOf(
       }
     }
   }
-  const ep = readEpisode(data)
+  const ep = readEpisode(data, isSeries)
   if (ep.episode != null) {
     for (let i = 0; i < playlist.length; i++) {
       if (
@@ -217,7 +218,7 @@ export function playlistIndexOf(
 }
 
 // Season/episode from the play data (empty for external players).
-export function readEpisode(data: Raw | null | undefined): EpisodeInfo {
+export function readEpisode(data: Raw | null | undefined, isSeries = false): EpisodeInfo {
   data = data || {}
   const title = data.title || data.name
   let season = toNum(firstDefined(data.season_number, data.season))
@@ -228,7 +229,11 @@ export function readEpisode(data: Raw | null | undefined): EpisodeInfo {
   )
   const absolute =
     toNum(data.number_abs) ||
-    (data.episode_number == null && data.episode == null && data.num == null && season == null
+    (isSeries &&
+    data.episode_number == null &&
+    data.episode == null &&
+    data.num == null &&
+    season == null
       ? toNum(sequence?.[1])
       : undefined)
   let episode = toNum(firstDefined(data.episode_number, data.episode, data.num))

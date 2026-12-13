@@ -30,6 +30,16 @@ export function createSettingsUi(deps: SettingsUiDeps) {
   // Live handle to the settings "Состояние" row, captured in its onRender.
   // Lampa renders `type:'static'` params WITHOUT a data-name attribute, so we
   // keep the element itself and patch it in place rather than re-query the DOM.
+  let tokenRow: any = null
+  function refreshToken() {
+    try {
+      tokenRow
+        ?.find('.settings-param__descr')
+        .text(settings.token ? 'Токен задан' : 'Токен не задан')
+    } catch {
+      tokenRow = null
+    }
+  }
   let statusRow: any = null
   let diagnosticRow: any = null
   let diagnostic = ''
@@ -58,6 +68,7 @@ export function createSettingsUi(deps: SettingsUiDeps) {
   // notify=true also shows a toast (used from the token field onChange).
   let checkId = 0
   function checkToken(notify: boolean): void {
+    refreshToken()
     const requestId = ++checkId
     const token = settings.token
     const url = settings.baseUrl
@@ -153,6 +164,8 @@ export function createSettingsUi(deps: SettingsUiDeps) {
       },
       onRender(item: any) {
         item.find('.settings-param__value').hide()
+        tokenRow = item
+        refreshToken()
       },
       // Auto-check the token whenever it changes.
       onChange: function () {

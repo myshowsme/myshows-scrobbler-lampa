@@ -128,3 +128,13 @@ it('delivers the trailing position per external file and cancels pending ticks o
   vi.advanceTimersByTime(10000)
   expect(session.markEpisode).toHaveBeenCalledTimes(2)
 })
+
+it.each(['Apollo - 13 [1080p].mkv', 'District - 9.mkv'])(
+  'keeps %s a movie in external playlists',
+  (title) => {
+    const { session, emit } = setup()
+    const data = { title, timeline: { hash: 1 } }
+    emit('external', { ...data, card: { title: 'Movie' }, playlist: [data] })
+    expect(buildPayload(session.play.mock.calls[0]![0]).movie).toBeDefined()
+  },
+)

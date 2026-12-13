@@ -2,6 +2,7 @@
 // (the heartbeat supersedes losses). Resolves on 2xx, rejects with
 // { status, message } otherwise.
 
+import { log } from './log'
 import type { ScrobbleClient, ScrobblePayload, SettingsReader } from './types'
 
 export function createScrobbleClient(
@@ -38,6 +39,22 @@ export function createScrobbleClient(
     const response = fetch(settings.baseUrl + path, opts).then(async (res) => {
       if (res.ok) {
         return res.json().catch(() => ({}))
+      }
+      // Only a short public error message, never raw request/response objects.
+      if (res.status !== 401 && res.status !== 403) {
+        try {
+          const body = await res.json()
+          const detail = body?.message || body?.error?.message || body?.error
+          if (
+            typeof detail === 'string' &&
+            !detail.includes(token) &&
+            !/bearer|token|password|https?:|@|[a-z0-9_-]{24}/i.test(detail)
+          ) {
+            log('HTTP', res.status, detail.replace(/[\r\n\t]/g, ' ').slice(0, 160))
+          }
+        } catch {
+          // HTML and empty errors only get an HTTP code.
+        }
       }
       throw { status: res.status, message: 'HTTP ' + res.status }
     })

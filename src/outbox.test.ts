@@ -1,3 +1,4 @@
+import { createScrobbleClient } from './scrobble-client'
 import { VERSION } from './config'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createOutbox } from './outbox'
@@ -24,6 +25,8 @@ function setup() {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
@@ -96,7 +99,7 @@ it.each([
 ])('bounds retries for status %s', async (status, attempts) => {
   const { send, queue } = setup()
   send.mockRejectedValue({ status })
-  await queue.stop(payload(95))
+  await queue.pause(payload(35))
   await vi.runAllTimersAsync()
   expect(send).toHaveBeenCalledTimes(attempts)
 })
@@ -111,4 +114,53 @@ it('preserves queued stops when starts overflow', async () => {
   }
   await vi.runAllTimersAsync()
   expect(send.mock.calls.some(([p]) => p.progress === 90)).toBe(true)
+})
+
+it('delivers stop after three failures without blocking another movie or reordering the same one', async () => {
+  const { send, queue } = setup()
+  let stops = 0
+  send.mockImplementation(async (p) => {
+    if (p.progress === 95 && ++stops <= 3) {
+      throw { status: 503 }
+    }
+    return {}
+  })
+  await queue.stop(payload(95))
+  await queue.start(payload(0))
+  await queue.start(payload(2, 'Y'))
+  await vi.advanceTimersByTimeAsync(6999)
+  expect(send.mock.calls.map(([p]) => p.progress)).toEqual([95, 2, 95, 95])
+  await vi.advanceTimersByTimeAsync(1)
+  expect(send.mock.calls.map(([p]) => p.progress)).toEqual([95, 2, 95, 95, 95, 0])
+})
+it('expires unreachable stops after six hours and does not retry bad requests', async () => {
+  const { send, queue } = setup()
+  send.mockRejectedValueOnce({ status: 400 }).mockRejectedValue({ status: 0 })
+  await queue.stop(payload(80))
+  await queue.stop(payload(85))
+  await vi.advanceTimersByTimeAsync(6 * 3600000)
+  expect(send.mock.calls.filter(([p]) => p.progress === 80)).toHaveLength(1)
+  expect(send.mock.calls.length).toBeGreaterThan(70)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('logs short server diagnostics without echoing credentials', async () => {
+  const output = vi.spyOn(console, 'log').mockImplementation(() => {})
+  const client = createScrobbleClient({
+    enabled: true,
+    token: 'secret123',
+    threshold: 80,
+    notify: false,
+    baseUrl: '',
+    setStatus: vi.fn(),
+  })
+  for (const message of ['bad episode', 'bad secret123', 'Bearer abc']) {
+    vi.stubGlobal('fetch', async () => ({
+      ok: false,
+      status: 400,
+      json: async () => ({ message }),
+    }))
+    await expect(client.check()).rejects.toMatchObject({ status: 400 })
+  }
+  expect(output.mock.calls).toEqual([['[MyShows]', 'HTTP', 400, 'bad episode']])
 })
