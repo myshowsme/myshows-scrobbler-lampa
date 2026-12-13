@@ -109,3 +109,22 @@ it('handles release names and skips unidentified series', () => {
   emit('start', { card, title: 'Unknown.mkv' })
   expect(session.play).toHaveBeenCalledTimes(1)
 })
+
+it('delivers the trailing position per external file and cancels pending ticks on reset', () => {
+  const { session, emit, adapter } = setup()
+  const playlist = [1, 2].map((episode) => ({ season: 1, episode, timeline: { hash: episode } }))
+  emit('external', { card: { name: 'Series' }, timeline: { hash: 1 }, playlist })
+  const tick = (hash: number, percent: number) =>
+    emit('update', { data: { hash, road: { percent } } })
+  tick(1, 42)
+  tick(2, 5)
+  tick(2, 54)
+  tick(1, 55)
+  vi.advanceTimersByTime(10000)
+  expect(session.progress.mock.calls.map(([i]) => i.percent)).toEqual([42, 55])
+  expect(session.markEpisode.mock.calls.map(([i]) => i.percent)).toEqual([5, 54])
+  tick(2, 60)
+  adapter.reset()
+  vi.advanceTimersByTime(10000)
+  expect(session.markEpisode).toHaveBeenCalledTimes(2)
+})
