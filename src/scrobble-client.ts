@@ -46,9 +46,11 @@ export function createScrobbleClient(settings: SettingsReader): ScrobbleClient {
           if (
             typeof detail === 'string' &&
             !detail.includes(token) &&
-            !/bearer|token|password|https?:|@|[a-z0-9_-]{24}/i.test(detail)
+            /^(?:(?:bad|invalid|missing|required|unknown) (?:request|payload|progress|episode|movie|show|season|parameter|json)|internal server error|service unavailable|too many requests|not found|forbidden)$/i.test(
+              detail,
+            )
           ) {
-            log('HTTP', res.status, detail.replace(/[\r\n\t]/g, ' ').slice(0, 160))
+            log('HTTP', res.status, detail)
           }
         } catch {
           // HTML and empty errors only get an HTTP code.
