@@ -99,6 +99,9 @@ function main(): void {
         if (!e || !e.name) {
           return
         }
+        if (e.name === 'account') {
+          return onProfileChanged()
+        }
         if (e.name === STORAGE.status) {
           return ui.refreshStatusRow(e.value)
         }
@@ -122,6 +125,7 @@ function main(): void {
     try {
       if (Lampa.Account && Lampa.Account.listener) {
         Lampa.Account.listener.follow('profile_select', onProfileChanged)
+        Lampa.Account.listener.follow('profile_check', onProfileChanged)
       }
       Lampa.Listener.follow('state:changed', function (e) {
         if (e && e.target === 'favorite' && e.reason === 'profile') {
