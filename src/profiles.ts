@@ -98,7 +98,11 @@ export function syncProfileToBase(): void {
   const guestWithoutToken =
     profileKey(STORAGE.token) === STORAGE.token + '_guest' &&
     !String(Lampa.Storage.get(STORAGE.token, '') || '').trim()
-  if (guestWithoutToken && String(Lampa.Storage.get(STORAGE.guestWarning, '')) !== '1') {
+  const warned = String(Lampa.Storage.get(STORAGE.guestWarning, '')) === '1'
+  if (warned && profileId()) {
+    Lampa.Storage.set(STORAGE.guestWarning, '0')
+  }
+  if (guestWithoutToken && !warned) {
     Lampa.Noty.show(
       'MyShows: для гостя скробблинг выключен. Выберите профиль Lampa или введите отдельный токен.',
     )

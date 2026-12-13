@@ -35,6 +35,16 @@ it('clears the last profile mirror on sign-out and restores separate guest setti
   expect(Lampa.Noty.show).toHaveBeenCalledOnce()
   expect(settings.token).toBe('')
   expect(values.myshows_continue_row).toBe('false')
+  const account: { profile?: { id: number } } = { profile: { id: 1 } }
+  Object.assign(Lampa, { Account: { Permit: { account } } })
+  restarted.syncProfileToBase()
+  expect(settings.token).toBe('private')
+  expect(Lampa.Noty.show).toHaveBeenCalledOnce()
+  delete account.profile
+  restarted.syncProfileToBase()
+  restarted.syncProfileToBase()
+  expect(Lampa.Noty.show).toHaveBeenCalledTimes(2)
+  expect(settings.token).toBe('')
   values.myshows_token_guest = 'guest'
   syncProfileToBase()
   expect(settings.token).toBe('guest')
