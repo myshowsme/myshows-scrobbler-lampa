@@ -116,8 +116,8 @@ export function normalizeCard(src: Raw | null | undefined): Card {
         series ||
         src.number_of_seasons ||
         src.seasons ||
-        src.original_name ||
         src.first_air_date ||
+        (src.original_name && !src.release_date) ||
         (src.name && !src.title && !src.original_title && !src.release_date)
       ),
     contentRating: extractContentRating(src),

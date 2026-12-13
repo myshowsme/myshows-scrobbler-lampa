@@ -153,9 +153,12 @@ it.each([
 })
 it.each([
   { name: 'Apollo', original_name: 'Apollo', media_type: 'movie' },
+  { name: 'Apollo', original_name: 'Apollo', release_date: '1995-01-01' },
   { name: 'Apollo', release_date: '1995-01-01' },
 ])('keeps movie aliases out of episode inference %o', (card) => {
   const { session, emit } = setup()
   emit('start', { card, title: 'Apollo - 13.mkv' })
+  emit('start', { card, title: 'Apollo.mkv' })
+  expect(buildPayload(session.play.mock.calls[1]![0]).movie).toBeDefined()
   expect(buildPayload(session.play.mock.calls[0]![0]).movie).toBeDefined()
 })
