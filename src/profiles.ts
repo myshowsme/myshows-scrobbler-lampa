@@ -83,7 +83,6 @@ export function ensureProfileKeys(): void {
 }
 
 // Profile values -> base keys (what settings and the settings UI read).
-let guestWarningShown = false
 export function syncProfileToBase(): void {
   profileSyncing = true
   PROFILE_SCOPED.forEach(function (k) {
@@ -99,12 +98,12 @@ export function syncProfileToBase(): void {
   const guestWithoutToken =
     profileKey(STORAGE.token) === STORAGE.token + '_guest' &&
     !String(Lampa.Storage.get(STORAGE.token, '') || '').trim()
-  if (guestWithoutToken && !guestWarningShown) {
+  if (guestWithoutToken && String(Lampa.Storage.get(STORAGE.guestWarning, '')) !== '1') {
     Lampa.Noty.show(
       'MyShows: для гостя скробблинг выключен. Выберите профиль Lampa или введите отдельный токен.',
     )
+    Lampa.Storage.set(STORAGE.guestWarning, '1')
   }
-  guestWarningShown = guestWithoutToken
 }
 
 // A base key edited in the settings UI -> copy to the profile key.

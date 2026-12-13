@@ -5,7 +5,7 @@ import { settings } from './settings'
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('clears the last profile mirror on sign-out and restores separate guest settings', () => {
+it('clears the last profile mirror on sign-out and restores separate guest settings', async () => {
   const values: Record<string, unknown> = {
     myshows_token_profile_1: 'private',
     myshows_token: 'private',
@@ -29,6 +29,9 @@ it('clears the last profile mirror on sign-out and restores separate guest setti
   })
   syncProfileToBase()
   syncProfileToBase()
+  vi.resetModules()
+  const restarted = await import('./profiles')
+  restarted.syncProfileToBase()
   expect(Lampa.Noty.show).toHaveBeenCalledOnce()
   expect(settings.token).toBe('')
   expect(values.myshows_continue_row).toBe('false')

@@ -14,6 +14,7 @@ export const DEGRADED_AFTER = 3 // consecutive errors before degraded mode
 export const DEGRADED_MULT = 4 // heartbeat interval multiplier while degraded
 
 export const STORAGE = {
+  guestWarning: 'myshows_guest_warning_seen',
   continueRow: 'myshows_continue_row',
   token: 'myshows_token',
   threshold: 'myshows_threshold',
