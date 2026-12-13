@@ -5,6 +5,7 @@ interface Event {
   action: Action
   payload: ScrobblePayload
   expires: number
+  attempts: number
 }
 
 // Only collapse queued heartbeats for the same title and episode. External
@@ -28,7 +29,6 @@ export function createOutbox(client: ScrobbleClient, report: (text: string) => v
   let generation = 0
   let sending = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  let delay = 5000
   let delivered = () => {}
   let failed = (_error: unknown) => {}
 
@@ -43,12 +43,11 @@ export function createOutbox(client: ScrobbleClient, report: (text: string) => v
     clearTimeout(timer)
     timer = undefined
     sending = false
-    delay = 5000
     report('')
   }
 
   async function flush() {
-    if (sending) {
+    if (sending || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
       return
     }
     clearTimeout(timer)
@@ -63,6 +62,7 @@ export function createOutbox(client: ScrobbleClient, report: (text: string) => v
       }
       let result: Record<string, unknown> | null
       try {
+        event.attempts++
         result = (await client[event.action](event.payload)) as Record<string, unknown> | null
       } catch (error) {
         if (owner !== generation) {
@@ -75,21 +75,19 @@ export function createOutbox(client: ScrobbleClient, report: (text: string) => v
           report('Проверьте токен')
           return
         }
-        if (status >= 400 && status < 500 && status !== 429 && status !== 408) {
+        if ((status >= 400 && status < 500) || event.attempts >= 3) {
           pending.shift()
-          report('Ошибка запроса ' + status)
+          report(status ? 'Ошибка запроса ' + status : 'Не удалось отправить просмотр')
           continue
         }
         report('Ожидают отправки · ' + pending.length)
-        timer = setTimeout(flush, delay)
-        delay = Math.min(delay * 2, 120000)
+        timer = setTimeout(flush, event.attempts === 1 ? 1000 : 2000)
         break
       }
       if (owner !== generation) {
         return
       }
       pending.shift()
-      delay = 5000
       delivered()
       const { movie, show, episode, progress } = event.payload
       const episodeLabel = episode
@@ -135,13 +133,19 @@ export function createOutbox(client: ScrobbleClient, report: (text: string) => v
       pending.pop()
     }
     if (pending.length >= 100) {
-      const expendable = pending.findIndex((event, index) => index > 0 && event.action === 'pause')
+      let expendable = pending.findIndex((event, index) => index > 0 && event.action === 'pause')
       if (expendable === -1 && action === 'pause') {
+        return Promise.resolve()
+      }
+      if (expendable === -1) {
+        expendable = pending.findIndex((event, index) => index > 0 && event.action === 'start')
+      }
+      if (expendable === -1 && action !== 'stop') {
         return Promise.resolve()
       }
       pending.splice(expendable === -1 ? 1 : expendable, 1)
     }
-    pending.push({ action, payload, expires: Date.now() + 6 * 3600000 })
+    pending.push({ attempts: 0, action, payload, expires: Date.now() + 6 * 3600000 })
     if (!timer) {
       void flush()
     }

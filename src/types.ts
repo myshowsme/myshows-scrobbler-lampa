@@ -69,6 +69,7 @@ export interface MovieDto extends ShowDto {
 
 export interface ScrobblePayload {
   source_app: string
+  app_version: string
   dub_team?: string
   progress: number
   show?: ShowDto
@@ -104,13 +105,9 @@ export interface SettingsReader {
 
 export interface SessionController {
   play(item: ScrobbleItem): void
-  progress(item: ScrobbleItem): void
+  progress(item: ScrobbleItem, external?: boolean): void
   finish(item: ScrobbleItem): void
   abort(): void
-  /**
-   * One-shot mark for an episode finished inside an external player: a full
-   * /start -> /stop pair outside the regular session. `done` fires when the
-   * exchange settles (success or give-up) so marks can run sequentially.
-   */
+  /** External playlist progress or completion outside the launched session. */
   markEpisode(item: ScrobbleItem, done?: () => void): void
 }

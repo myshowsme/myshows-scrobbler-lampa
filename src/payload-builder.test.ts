@@ -1,3 +1,4 @@
+import { VERSION } from './config'
 import { describe, expect, it } from 'vitest'
 import { buildPayload, commonIds, isEpisode } from './payload-builder'
 import type { ScrobbleItem } from './types'
@@ -41,6 +42,7 @@ describe('buildPayload', () => {
     }
     expect(buildPayload(item)).toEqual({
       source_app: 'lampa',
+      app_version: VERSION,
       progress: 87.4,
       show: {
         ids: { tmdb: '100' },
@@ -66,6 +68,7 @@ describe('buildPayload', () => {
     }
     expect(buildPayload(item)).toEqual({
       source_app: 'lampa',
+      app_version: VERSION,
       progress: 95,
       movie: {
         ids: { tmdb: '200' },

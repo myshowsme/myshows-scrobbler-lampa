@@ -11,6 +11,9 @@ export function createScrobbleClient(settings: SettingsReader): ScrobbleClient {
       return Promise.reject({ status: 0, message: 'no token' })
     }
 
+    if (!/^[\x21-\x7e]+$/.test(token)) {
+      throw { status: 401, message: 'Invalid token format' }
+    }
     const headers: Record<string, string> = { Authorization: 'Bearer ' + token }
     const opts: RequestInit = { method, headers }
     if (body !== undefined) {
@@ -23,16 +26,21 @@ export function createScrobbleClient(settings: SettingsReader): ScrobbleClient {
     if (controller) {
       opts.signal = controller.signal
     }
-    const timer = controller ? setTimeout(() => controller.abort(), 20000) : undefined
-    try {
-      const res = await fetch(settings.baseUrl + path, opts)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject({ status: 0, message: 'Request timeout' })
+        controller?.abort()
+      }, 5000)
+    })
+    const response = fetch(settings.baseUrl + path, opts).then(async (res) => {
       if (res.ok) {
-        return await res.json().catch(function () {
-          return {}
-        })
+        return res.json().catch(() => ({}))
       }
-      const text = await res.text().catch(() => '')
-      throw { status: res.status, message: text || 'HTTP ' + res.status }
+      throw { status: res.status, message: 'HTTP ' + res.status }
+    })
+    try {
+      return await Promise.race([response, timeout])
     } finally {
       clearTimeout(timer)
     }
