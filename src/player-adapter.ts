@@ -96,7 +96,7 @@ export function createPlayerAdapter(session: SessionController): { init(): void;
     const launch = activeContext?.playlist[activeContext.launchIndex]
     const ep = launch
       ? { season: launch.season, episode: launch.episode, episodeTitle: launch.title }
-      : readEpisode(activeContext?.raw)
+      : readEpisode(activeContext?.raw, card.isSeries)
     // Treat as an episode only when we actually have an episode number.
     const asEpisode = ep.episode != null
     const voice = activeContext?.raw.voice_name || activeContext?.raw.dub_team
@@ -228,7 +228,12 @@ export function createPlayerAdapter(session: SessionController): { init(): void;
           activeContext.playlist = normalizePlaylist(data.playlist, activeContext.card, (source) =>
             Lampa.Utils.hash(source),
           )
-          activeContext.launchIndex = playlistIndexOf(activeContext.playlist, hash, data)
+          activeContext.launchIndex = playlistIndexOf(
+            activeContext.playlist,
+            hash,
+            data,
+            activeContext.card.isSeries,
+          )
         }
 
         const item = buildItem(resume)

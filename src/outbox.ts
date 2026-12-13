@@ -5,6 +5,7 @@ interface Event {
   action: Action
   payload: ScrobblePayload
   expires: number
+  retryAt: number
   attempts: number
 }
 
@@ -55,6 +56,29 @@ export function createOutbox(client: ScrobbleClient, report: (text: string) => v
     sending = true
     const owner = generation
     while (pending.length) {
+      const now = Date.now()
+      // A delayed stop holds back only later events for the same title/episode.
+      const blocked: Event[] = []
+      let wake = Infinity
+      const index = pending.findIndex((candidate) => {
+        if (candidate.expires <= now) {
+          return true
+        }
+        if (candidate.retryAt > now) {
+          blocked.push(candidate)
+          wake = Math.min(wake, candidate.retryAt, candidate.expires)
+          return false
+        }
+        return !blocked.some((entry) => sameItem(entry.payload, candidate.payload))
+      })
+      if (index < 0) {
+        timer = setTimeout(flush, wake - now)
+        break
+      }
+      // Keep the in-flight request at index zero for eviction and coalescing.
+      if (index > 0) {
+        pending.unshift(pending.splice(index, 1)[0]!)
+      }
       const event = pending[0]!
       if (event.expires <= Date.now()) {
         pending.shift()
@@ -75,13 +99,18 @@ export function createOutbox(client: ScrobbleClient, report: (text: string) => v
           report('Проверьте токен')
           return
         }
-        if ((status >= 400 && status < 500) || event.attempts >= 3) {
+        if ((status >= 400 && status < 500) || (event.action !== 'stop' && event.attempts >= 3)) {
           pending.shift()
           report(status ? 'Ошибка запроса ' + status : 'Не удалось отправить просмотр')
           continue
         }
         report('Ожидают отправки · ' + pending.length)
-        timer = setTimeout(flush, event.attempts === 1 ? 1000 : 2000)
+        const delay = Math.min(300000, 1000 * 2 ** Math.min(9, event.attempts - 1))
+        if (event.action === 'stop') {
+          event.retryAt = Date.now() + delay
+          continue
+        }
+        timer = setTimeout(flush, delay)
         break
       }
       if (owner !== generation) {
@@ -145,8 +174,8 @@ export function createOutbox(client: ScrobbleClient, report: (text: string) => v
       }
       pending.splice(expendable === -1 ? 1 : expendable, 1)
     }
-    pending.push({ attempts: 0, action, payload, expires: Date.now() + 6 * 3600000 })
-    if (!timer) {
+    pending.push({ retryAt: 0, attempts: 0, action, payload, expires: Date.now() + 6 * 3600000 })
+    if (!timer || pending[0]?.retryAt) {
       void flush()
     }
     return Promise.resolve()
