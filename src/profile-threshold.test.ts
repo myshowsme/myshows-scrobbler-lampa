@@ -19,6 +19,7 @@ it('clears the last profile mirror on sign-out and restores separate guest setti
     },
   })
   vi.stubGlobal('Lampa', {
+    Noty: { show: vi.fn() },
     Storage: {
       get: (key: string, fallback: unknown) => values[key] ?? fallback,
       set: (key: string, value: unknown) => {
@@ -27,6 +28,8 @@ it('clears the last profile mirror on sign-out and restores separate guest setti
     },
   })
   syncProfileToBase()
+  syncProfileToBase()
+  expect(Lampa.Noty.show).toHaveBeenCalledOnce()
   expect(settings.token).toBe('')
   expect(values.myshows_continue_row).toBe('false')
   values.myshows_token_guest = 'guest'

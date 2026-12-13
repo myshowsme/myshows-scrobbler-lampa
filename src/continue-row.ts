@@ -19,6 +19,7 @@ interface Card {
   id: number
   title?: string
   name?: string
+  original_title?: string
   original_name?: string
   release_date?: string
   first_air_date?: string
@@ -83,8 +84,9 @@ async function lookup(item: ProgressItem, valid: () => boolean): Promise<Card | 
             candidates = Array.isArray(data?.results)
               ? data.results.filter(
                   (card: Card) =>
-                    String(card?.name || card?.title).toLowerCase() ===
-                      String(media.title).toLowerCase() &&
+                    [card?.name, card?.title, card?.original_name, card?.original_title].some(
+                      (value) => value && value.toLowerCase() === String(media.title).toLowerCase(),
+                    ) &&
                     String(card?.first_air_date || card?.release_date).slice(0, 4) ===
                       String(media.year),
                 )
@@ -140,32 +142,22 @@ function decorate(card: Card, item: ProgressItem) {
     params: {
       emit: {
         onCreate(this: View) {
-          const poster = this.html.querySelector('.card__view')
-          if (poster) {
-            const track = document.createElement('div')
-            track.style.cssText =
-              'position:absolute;z-index:5;left:6%;right:6%;bottom:.75em;height:.32em;border-radius:1em;background:#ffffff65;box-shadow:0 0 .4em #000;pointer-events:none'
-            const fill = document.createElement('div')
-            fill.style.cssText = 'height:100%;border-radius:inherit;background:#ff354b'
-            fill.style.width = item.progress + '%'
-            track.appendChild(fill)
-            poster.appendChild(track)
-            if (number) {
-              const badge = document.createElement('div')
-              badge.textContent = number
-              badge.style.cssText =
-                'position:absolute;z-index:5;bottom:1.55em;left:6%;padding:.22em .5em;background:rgba(12,13,16,.9);color:white;border-radius:.32em;font-weight:700;pointer-events:none'
-              poster.appendChild(badge)
-            }
-          }
           let caption = this.html.querySelector<HTMLElement>('.card__age')
           if (!caption) {
             caption = document.createElement('div')
             caption.className = 'card__age'
             this.html.appendChild(caption)
           }
-          caption.textContent = !poster && number ? number + ' · ' + label : label
-          caption.style.fontSize = '.95em'
+          caption.textContent = number ? number + ' · ' + label : label
+          caption.style.cssText = 'font-size:.95em;overflow:visible;height:auto'
+          const track = document.createElement('div')
+          track.style.cssText =
+            'margin-top:.45em;height:.28em;border-radius:1em;background:#ffffff45'
+          const fill = document.createElement('div')
+          fill.style.cssText = 'height:100%;border-radius:inherit;background:#ff354b'
+          fill.style.width = item.progress + '%'
+          track.appendChild(fill)
+          caption.appendChild(track)
         },
       },
     },
@@ -200,16 +192,27 @@ export function createContinueRow(settings: SettingsReader, progress: () => Prom
       const valid = () => owner === revision && profile === profileId() && enabled()
       return (done) => {
         let finished = false
-        const cards: Card[] = []
+        const cards: { card: Card; series: boolean }[] = []
         function complete() {
           if (finished) {
             return
           }
           finished = true
           clearTimeout(timer)
+          const seen = new Set<number>()
+          const results: Card[] = []
+          cards.forEach(({ card, series }) => {
+            if (series && seen.has(card.id)) {
+              return
+            }
+            if (series) {
+              seen.add(card.id)
+            }
+            results.push(card)
+          })
           done({
             title,
-            results: valid() ? cards.filter(Boolean) : [],
+            results: valid() ? results : [],
             params: {
               emit: {
                 onCreate(this: View) {
@@ -260,7 +263,7 @@ export function createContinueRow(settings: SettingsReader, progress: () => Prom
                 }
                 const card = await lookup(item, () => !finished && !!valid())
                 if (card && !finished && valid()) {
-                  cards[index] = decorate(card, item)
+                  cards[index] = { card: decorate(card, item), series: !!item.show }
                 }
               }
             }

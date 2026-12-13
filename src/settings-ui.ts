@@ -101,17 +101,6 @@ export function createSettingsUi(deps: SettingsUiDeps) {
 
   function register(): void {
     Lampa.SettingsApi.addComponent({ component: PLUGIN_ID, name: 'MyShows', icon: ICON })
-    if (Lampa.ContentRows?.add && Lampa.Api?.sources?.tmdb?.get) {
-      Lampa.SettingsApi.addParam({
-        component: PLUGIN_ID,
-        param: { name: STORAGE.continueRow, type: 'trigger', default: false },
-        field: {
-          name: 'Продолжить просмотр',
-          description:
-            'Показать ряд MyShows при следующей загрузке главного экрана. Карточки загружаются через TMDB в Lampa.',
-        },
-      })
-    }
 
     Lampa.SettingsApi.addParam({
       component: PLUGIN_ID,
@@ -170,6 +159,18 @@ export function createSettingsUi(deps: SettingsUiDeps) {
         checkToken(true)
       },
     })
+
+    if (Lampa.ContentRows?.add && Lampa.Api?.sources?.tmdb?.get) {
+      Lampa.SettingsApi.addParam({
+        component: PLUGIN_ID,
+        param: { name: STORAGE.continueRow, type: 'trigger', default: false },
+        field: {
+          name: 'Продолжить просмотр',
+          description:
+            'Показать ряд MyShows при следующей загрузке главного экрана. Карточки загружаются через TMDB в Lampa.',
+        },
+      })
+    }
 
     Lampa.SettingsApi.addParam({
       component: PLUGIN_ID,

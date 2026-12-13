@@ -73,16 +73,14 @@ it('keeps API order and displays episode and percent without modifying the title
   await vi.waitFor(() => expect(done).toHaveBeenCalledOnce())
   const cards = done.mock.calls[0]![0].results
   expect(cards.map((card: { title: string }) => card.title)).toEqual(['Series', 'Movie'])
-  const age = { textContent: '', style: {} }
+  const age = { appendChild: vi.fn(), textContent: '', style: {} }
   const poster = { appendChild: vi.fn() }
   vi.stubGlobal('document', { createElement: () => ({ style: {}, appendChild: vi.fn() }) })
   const html = { querySelector: (selector: string) => (selector === '.card__view' ? poster : age) }
   cards[0].params.emit.onCreate.call({ html })
-  expect(age.textContent).toBe('42% · Браузер')
-  expect(poster.appendChild.mock.calls[0]![0].appendChild.mock.calls[0][0].style.width).toBe(
-    '42.5%',
-  )
-  expect(poster.appendChild.mock.calls[1]![0].textContent).toBe('S0E4')
+  expect(age.textContent).toBe('S0E4 · 42% · Браузер')
+  expect(age.appendChild.mock.calls[0]![0].appendChild.mock.calls[0][0].style.width).toBe('42.5%')
+  expect(poster.appendChild).not.toHaveBeenCalled()
 })
 
 it('does not request history without opt-in or token', () => {
@@ -129,4 +127,26 @@ it('requests progress with the current profile bearer token', async () => {
     'https://myshows.me/scrobble/progress?limit=12',
     expect.objectContaining({ method: 'GET', headers: { Authorization: 'Bearer test' } }),
   )
+})
+
+it('keeps the first episode in API order across IDs and matches original movie titles independently', async () => {
+  const { get, load, done } = setup([
+    { show: { ids: { tmdb: '7' } }, progress: 10 },
+    { show: { ids: { imdb: 'tt123' } }, progress: 20 },
+    { movie: { title: 'Oppenheimer', year: 2023 }, progress: 30 },
+  ])
+  load()
+  await Promise.resolve()
+  get.mock.calls[1]![2]({ tv_results: [{ id: 7, name: 'Older' }] })
+  get.mock.calls[0]![2]({ id: 7, name: 'Latest' })
+  get.mock.calls[2]![2]({
+    results: [
+      { id: 7, title: 'Оппенгеймер', original_title: 'Oppenheimer', release_date: '2023-07-01' },
+    ],
+  })
+  await vi.waitFor(() => expect(done).toHaveBeenCalledOnce())
+  expect(done.mock.calls[0]![0].results.map((card: { title: string }) => card.title)).toEqual([
+    'Latest',
+    'Оппенгеймер',
+  ])
 })
