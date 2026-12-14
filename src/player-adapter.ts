@@ -18,10 +18,11 @@ import {
 } from './player-parse'
 import type { PlaylistEntry } from './player-parse'
 import { settings } from './settings'
-import type { ScrobbleItem, SessionController } from './types'
-import { clampPercent, mapResolution } from './utils'
+import type { Card, ScrobbleItem, SessionController } from './types'
+import { mapResolution } from './utils'
 
 interface PlaybackContext {
+  card: Card
   hash: unknown
   raw: Record<string, any>
   /** playback happens in an external player ('external' event) */
@@ -31,14 +32,38 @@ interface PlaybackContext {
   /** index of the launched episode in `playlist`, -1 when unknown */
   launchIndex: number
   /** playlist indexes already marked this session (dedup) */
+  positions: Record<number, { percent: number; time: number }>
   marked: Record<number, boolean>
 }
 
-export function createPlayerAdapter(session: SessionController): { init(): void } {
+export function createPlayerAdapter(session: SessionController): { init(): void; reset(): void } {
   let lastPercent = 0
   let lastDuration = 0
   let lastAudioLang: string | undefined
   let activeContext: PlaybackContext | null = null
+
+  let lastChannels: string | undefined
+  let closeTimer: ReturnType<typeof setTimeout> | undefined
+  const pending = new Map<number, { timer: ReturnType<typeof setTimeout>; send: () => void }>()
+  function clearPending(flush = false) {
+    for (const entry of pending.values()) {
+      clearTimeout(entry.timer)
+      if (flush) {
+        entry.send()
+      }
+    }
+    pending.clear()
+  }
+  function reset() {
+    clearPending()
+    clearTimeout(closeTimer)
+    closeTimer = undefined
+    activeContext = null
+    lastDuration = 0
+    lastAudioLang = undefined
+    lastChannels = undefined
+    lastPercent = 0
+  }
 
   function readVideoEl(): { duration?: number; videoHeight?: number } | null {
     try {
@@ -67,94 +92,97 @@ export function createPlayerAdapter(session: SessionController): { init(): void 
   }
 
   function buildItem(percent: number): ScrobbleItem {
-    const card = readCard()
-    const ep = readEpisode(activeContext && activeContext.raw)
+    const card = activeContext?.card || readCard()
+    const launch = activeContext?.playlist[activeContext.launchIndex]
+    const ep = launch
+      ? { season: launch.season, episode: launch.episode, episodeTitle: launch.title }
+      : readEpisode(activeContext?.raw, card.isSeries)
     // Treat as an episode only when we actually have an episode number.
     const asEpisode = ep.episode != null
-    const v = readVideoEl()
+    const voice = activeContext?.raw.voice_name || activeContext?.raw.dub_team
+    const v = activeContext?.external ? null : readVideoEl()
     const duration = (v && v.duration) || lastDuration || 0
     return {
       card,
-      season: asEpisode ? (ep.season != null ? ep.season : 1) : undefined,
+      season: asEpisode ? ep.season : undefined,
+      audioChannels: lastChannels,
+      dubTeam: typeof voice === 'string' ? voice.trim() || undefined : undefined,
       episode: asEpisode ? ep.episode : undefined,
       episodeTitle: ep.episodeTitle,
       percent,
-      runtimeMinutes: duration > 0 ? Math.round(duration / 60) : undefined,
+      runtimeMinutes: isFinite(duration) && duration >= 30 ? Math.round(duration / 60) : undefined,
       resolution: mapResolution(v && v.videoHeight),
       audioLanguage: lastAudioLang || undefined,
     }
   }
 
-  // Return from an external player. Lampa reports a timecode per finished
-  // episode (earlier playlist items are set to 100%), but some player
-  // integrations deliver only the last played one. Cover both: mark the range
-  // from the launched episode FORWARD to the reported one — everything before
-  // it was passed inside the player, the reported one counts by its actual
-  // percent. On a backward jump (or unknown launch position) nothing in
-  // between can be assumed watched, so only the reported episode counts.
-  // The launched episode already owns the open session, so it is driven
-  // through progress() (heartbeats keep flowing, /stop closes the /start)
-  // instead of a second /start via markEpisode. Sequential, deduped per
-  // session. Returns true when the tick belonged to the playlist.
+  // A playlist jump is not evidence that the skipped episodes were watched.
   function onExternalTimeline(hash: string, percent: number): boolean {
-    if (!activeContext) {
+    const ctx = activeContext
+    if (!ctx) {
       return false
     }
-    const ctx = activeContext
-    let idx = -1
-    for (let i = 0; i < ctx.playlist.length; i++) {
-      if (ctx.playlist[i]!.hash === hash) {
-        idx = i
-        break
-      }
+    const index = ctx.playlist.findIndex((entry) => entry.hash === hash)
+    if (index < 0) {
+      return false
     }
-    if (idx < 0) {
-      return false // not a playlist hash: the legacy single-file filter decides
-    }
+    scheduleExternal(ctx, index, percent)
+    return true
+  }
 
-    let from = ctx.launchIndex
-    if (from < 0 || from > idx) {
-      from = idx
+  // External players may report just one tick. Keep the trailing tick per file.
+  function scheduleExternal(ctx: PlaybackContext, index: number, percent: number) {
+    if (ctx.marked[index] || percent <= 0) {
+      return
     }
-
-    const queue: { entry: PlaylistEntry; percent: number }[] = []
-    for (let j = from; j <= idx; j++) {
-      const pct = j === idx ? percent : 100
-      if (ctx.marked[j]) {
-        continue
-      }
-      if (j === ctx.launchIndex) {
-        lastPercent = pct
-        session.progress(buildItem(pct))
-        if (clampPercent(pct) >= settings.threshold) {
-          ctx.marked[j] = true
-        }
-        continue
-      }
-      if (clampPercent(pct) < settings.threshold) {
-        continue
-      }
-      ctx.marked[j] = true
-      queue.push({ entry: ctx.playlist[j]!, percent: pct })
+    const previous = ctx.positions[index]
+    const queued = pending.get(index)
+    if (queued) {
+      clearTimeout(queued.timer)
+      pending.delete(index)
     }
-    if (!queue.length) {
-      return true
+    if (previous?.percent === percent) {
+      return
     }
-
-    log('external return: marking', queue.length, 'episode(s)')
-    const step = (): void => {
-      const next = queue.shift()
-      if (!next) {
+    function send() {
+      pending.delete(index)
+      if (activeContext !== ctx) {
         return
       }
-      const item = buildItem(next.percent)
-      item.season = next.entry.season
-      item.episode = next.entry.episode
-      item.episodeTitle = next.entry.title
-      session.markEpisode(item, step)
+      ctx.positions[index] = { percent, time: Date.now() }
+      const entry = ctx.playlist[index]
+      if (index === ctx.launchIndex || !entry) {
+        lastPercent = percent
+        session.progress(buildItem(percent), true)
+      } else {
+        session.markEpisode({
+          ...buildItem(percent),
+          season: entry.season,
+          episode: entry.episode,
+          episodeTitle: entry.title,
+        })
+      }
+      if (percent >= settings.threshold) {
+        ctx.marked[index] = true
+      }
     }
-    step()
-    return true
+    const delay = previous ? previous.time + 10000 - Date.now() : 0
+    if (delay > 0 && percent < settings.threshold) {
+      pending.set(index, { timer: setTimeout(send, delay), send })
+    } else {
+      send()
+    }
+  }
+
+  // External launchers need not emit destroy. Expire an abandoned context
+  // even when the host never reports a return from the external player.
+  function expireExternal() {
+    clearTimeout(closeTimer)
+    closeTimer = setTimeout(() => {
+      clearPending(true)
+      session.abort()
+      reset()
+    }, 6 * 3600000)
   }
 
   function init(): void {
@@ -162,12 +190,19 @@ export function createPlayerAdapter(session: SessionController): { init(): void 
     // external ones (Android/webOS/etc); only one fires per playback.
     function onPlaybackBegin(data: Record<string, any>, external: boolean): void {
       try {
+        if (activeContext?.external) {
+          clearPending(true)
+          session.abort()
+        }
+        reset()
         data = data || {}
         const card =
           data.card ||
           (Lampa.Activity.active &&
             Lampa.Activity.active() &&
-            (Lampa.Activity.active().card || Lampa.Activity.active().movie))
+            (Lampa.Activity.active().card_data ||
+              Lampa.Activity.active().card ||
+              Lampa.Activity.active().movie))
         if (card) {
           Lampa.Storage.set(LAST_CARD_KEY, card)
         }
@@ -176,19 +211,37 @@ export function createPlayerAdapter(session: SessionController): { init(): void 
         const resume =
           data.timeline && typeof data.timeline.percent === 'number' ? data.timeline.percent : 0
 
-        activeContext = { hash, raw: data, external, playlist: [], launchIndex: -1, marked: {} }
+        activeContext = {
+          card: card ? normalizeCard(card) : readCard(),
+          hash,
+          raw: data,
+          external,
+          playlist: [],
+          launchIndex: -1,
+          marked: {},
+          positions: {},
+        }
         lastPercent = resume
 
-        const item = buildItem(resume)
-
         if (external) {
-          activeContext.playlist = normalizePlaylist(data.playlist, item.card || {}, (source) =>
+          expireExternal()
+          activeContext.playlist = normalizePlaylist(data.playlist, activeContext.card, (source) =>
             Lampa.Utils.hash(source),
           )
-          activeContext.launchIndex = playlistIndexOf(activeContext.playlist, hash, data)
+          activeContext.launchIndex = playlistIndexOf(
+            activeContext.playlist,
+            hash,
+            data,
+            activeContext.card.isSeries,
+          )
         }
 
+        const item = buildItem(resume)
         log('player begin', item)
+        if (item.card?.isSeries && !item.episode) {
+          session.abort()
+          return
+        }
         session.play(item)
       } catch (e) {
         log('begin handler error', e)
@@ -207,7 +260,7 @@ export function createPlayerAdapter(session: SessionController): { init(): void 
     if (Lampa.PlayerVideo && Lampa.PlayerVideo.listener) {
       Lampa.PlayerVideo.listener.follow('timeupdate', function (e: Record<string, any>) {
         try {
-          if (!e || !e.duration || e.current == null) {
+          if (activeContext?.external || !e || !e.duration || e.current == null) {
             return
           }
           lastDuration = e.duration
@@ -224,12 +277,25 @@ export function createPlayerAdapter(session: SessionController): { init(): void 
       // Audio tracks: remember the selected track's language.
       Lampa.PlayerVideo.listener.follow('tracks', function (e: Record<string, any>) {
         try {
+          if (!activeContext || activeContext.external) {
+            return
+          }
+          lastChannels = undefined
+          lastAudioLang = undefined
           const tracks = e && e.tracks
           if (!tracks || !tracks.length) {
             return
           }
           for (let i = 0; i < tracks.length; i++) {
             if (tracks[i] && (tracks[i].selected || tracks[i].enabled)) {
+              const channels =
+                String(tracks[i].channels || tracks[i].attrs?.CHANNELS || '').split('/')[0] || ''
+              lastChannels =
+                channels === '2'
+                  ? '2.0'
+                  : /^(?:1\.0|[2-4]\.[01]|[57]\.1(?:\.[24])?|5\.0|6\.1|9\.1|10\.1)$/.test(channels)
+                    ? channels
+                    : undefined
               lastAudioLang = normalizeLang(tracks[i].language || tracks[i].lang)
               return
             }
@@ -244,13 +310,13 @@ export function createPlayerAdapter(session: SessionController): { init(): void 
 
     // Source of truth for progress. Timeline 'update' carries the same percent
     // Lampa uses for resume, and it's the only signal external players give us
-    // (once, on return). Matched to the session by hash.
+    // Match to the session by hash, including periodic updates from mpv.
     if (Lampa.Timeline && Lampa.Timeline.listener) {
       Lampa.Timeline.listener.follow('update', function (e: Record<string, any>) {
         try {
           const road = e && e.data && e.data.road
           const hash = e && e.data && e.data.hash
-          if (!road || typeof road.percent !== 'number') {
+          if (!road || typeof road.percent !== 'number' || !isFinite(road.percent)) {
             return
           }
           // no session, or a tick for a different file
@@ -260,16 +326,32 @@ export function createPlayerAdapter(session: SessionController): { init(): void 
           // External session with a playlist: episodes are matched to the
           // playlist by hash. A hash the playlist doesn't know falls through
           // to the legacy single-file filter below.
+          if (activeContext.external && hash == null) {
+            return
+          }
           if (activeContext.external && activeContext.playlist.length) {
             if (onExternalTimeline(String(hash), road.percent)) {
               return
             }
           }
-          if (activeContext.hash && hash && activeContext.hash !== hash) {
+          if (
+            activeContext.hash != null &&
+            (hash == null || String(activeContext.hash) !== String(hash))
+          ) {
+            return
+          }
+          if (
+            activeContext.hash == null &&
+            (closeTimer !== undefined || activeContext.playlist.length)
+          ) {
+            return
+          }
+          if (activeContext.external) {
+            scheduleExternal(activeContext, -1, road.percent)
             return
           }
           lastPercent = road.percent
-          session.progress(buildItem(road.percent))
+          session.progress(buildItem(road.percent), activeContext.external)
         } catch (err) {
           log('timeline update error', err)
         }
@@ -277,14 +359,29 @@ export function createPlayerAdapter(session: SessionController): { init(): void 
     }
 
     Lampa.Player.listener.follow('destroy', function () {
-      try {
-        session.finish(buildItem(lastPercent))
-      } catch (e) {
-        log('destroy handler error', e)
+      const ctx = activeContext
+      if (!ctx) {
+        return
       }
-      activeContext = null
+      function close() {
+        if (activeContext !== ctx) {
+          return
+        }
+        try {
+          clearPending(true)
+          session.finish(buildItem(lastPercent))
+        } finally {
+          reset()
+        }
+      }
+      if (ctx.external && (ctx.hash != null || ctx.playlist.length)) {
+        clearTimeout(closeTimer)
+        closeTimer = setTimeout(close, 60000)
+      } else {
+        close()
+      }
     })
   }
 
-  return { init }
+  return { init, reset }
 }

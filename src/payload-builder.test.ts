@@ -1,12 +1,14 @@
+import { VERSION } from './config'
 import { describe, expect, it } from 'vitest'
 import { buildPayload, commonIds, isEpisode } from './payload-builder'
 import type { ScrobbleItem } from './types'
 
 describe('isEpisode', () => {
-  it('is true only when season and episode are both present', () => {
+  it('is true for seasonal and absolute episodes', () => {
     expect(isEpisode({ percent: 10, season: 1, episode: 2 })).toBe(true)
     expect(isEpisode({ percent: 10, season: 1 })).toBe(false)
-    expect(isEpisode({ percent: 10, episode: 2 })).toBe(false)
+    expect(isEpisode({ percent: 10, episode: 2 })).toBe(true)
+    expect(buildPayload({ percent: 11, episode: 12 }).episode).toEqual({ number_abs: 12 })
     expect(isEpisode({ percent: 10 })).toBe(false)
   })
 })
@@ -40,6 +42,7 @@ describe('buildPayload', () => {
     }
     expect(buildPayload(item)).toEqual({
       source_app: 'lampa',
+      app_version: VERSION,
       progress: 87.4,
       show: {
         ids: { tmdb: '100' },
@@ -65,6 +68,7 @@ describe('buildPayload', () => {
     }
     expect(buildPayload(item)).toEqual({
       source_app: 'lampa',
+      app_version: VERSION,
       progress: 95,
       movie: {
         ids: { tmdb: '200' },

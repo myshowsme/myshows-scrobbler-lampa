@@ -183,6 +183,7 @@ describe('resilience', () => {
     expect(settings.status).toBe('invalid')
     expect(showNoty).toHaveBeenCalledWith('MyShows: токен недействителен — скробблинг остановлен')
 
+    session.markEpisode(item({ percent: 42 }))
     // session is stopped: further progress sends nothing
     setClock(HEARTBEAT_MS * 3)
     session.progress(item({ percent: 50 }))
@@ -276,4 +277,22 @@ describe('markEpisode', () => {
 
 beforeEach(() => {
   vi.restoreAllMocks()
+})
+
+it('reports partial playlist progress without a stop or premature heartbeat', async () => {
+  const { session, client, setClock } = setup()
+  setClock(1700000000000)
+  session.play(item())
+  session.progress(item({ percent: 1 }))
+  session.markEpisode(item({ episode: 3, percent: 40 }))
+  await flush()
+  expect(client.calls.pause.map((p) => p.progress)).toEqual([40])
+  expect(client.calls.stop).toHaveLength(0)
+})
+
+it('accepts a single early external tick', () => {
+  const { session, client } = setup()
+  session.play(item())
+  session.progress(item({ percent: 42 }), true)
+  expect(client.calls.pause.map((p) => p.progress)).toEqual([42])
 })

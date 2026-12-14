@@ -18,7 +18,7 @@ export interface Card {
 
 export interface ScrobbleItem {
   card?: Card
-  /** null/undefined => treated as a movie, not an episode */
+  /** An episode without a season uses absolute numbering. */
   season?: number | null
   episode?: number | null
   episodeTitle?: string
@@ -26,6 +26,8 @@ export interface ScrobbleItem {
   runtimeMinutes?: number
   resolution?: string
   audioLanguage?: string
+  audioChannels?: string
+  dubTeam?: string
 }
 
 // ── Wire DTO (what the scrobble API receives) ────────────────────────────────
@@ -40,6 +42,7 @@ export interface Ids {
 export interface Metadata {
   resolution?: string
   audio_language?: string
+  audio_channels?: string
 }
 
 export interface ShowDto {
@@ -53,6 +56,7 @@ export interface ShowDto {
 export interface EpisodeDto {
   season?: number
   number?: number
+  number_abs?: number
   title?: string
   runtime?: number
   metadata?: Metadata
@@ -65,6 +69,8 @@ export interface MovieDto extends ShowDto {
 
 export interface ScrobblePayload {
   source_app: string
+  app_version: string
+  dub_team?: string
   progress: number
   show?: ShowDto
   episode?: EpisodeDto
@@ -99,13 +105,9 @@ export interface SettingsReader {
 
 export interface SessionController {
   play(item: ScrobbleItem): void
-  progress(item: ScrobbleItem): void
+  progress(item: ScrobbleItem, external?: boolean): void
   finish(item: ScrobbleItem): void
   abort(): void
-  /**
-   * One-shot mark for an episode finished inside an external player: a full
-   * /start -> /stop pair outside the regular session. `done` fires when the
-   * exchange settles (success or give-up) so marks can run sequentially.
-   */
+  /** External playlist progress or completion outside the launched session. */
   markEpisode(item: ScrobbleItem, done?: () => void): void
 }

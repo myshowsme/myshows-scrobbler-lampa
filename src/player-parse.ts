@@ -96,18 +96,30 @@ export function normalizeCard(src: Raw | null | undefined): Card {
   if (!src) {
     return {}
   }
+  const kind = src.media_type || src.type
+  const series = kind === 'tv' || kind === 'series' || kind === 'show'
+  const movie = kind === 'movie' || kind === 'film'
   const ext = src.external_ids || {}
   const date = src.release_date || src.first_air_date || ''
   return {
     tmdb: src.id != null ? src.id : src.tmdb,
-    imdb: src.imdb_id || src.imdb || (src.ids && src.ids.imdb),
+    imdb: src.imdb_id || ext.imdb_id || src.imdb || (src.ids && src.ids.imdb),
     tvdb: ext.tvdb_id != null ? ext.tvdb_id : src.tvdb_id,
     kinopoisk: src.kinopoisk_id || src.kp_id,
     title: src.title || src.name,
     original_title: src.original_title || src.original_name,
     year: date ? parseInt(String(date).slice(0, 4), 10) : undefined,
-    // number_of_seasons is how Lampa tells a series from a movie.
-    isSeries: !!(src.number_of_seasons || src.seasons),
+    // Compact cards may omit seasons. Explicit movie types override name aliases.
+    isSeries:
+      !movie &&
+      !!(
+        series ||
+        src.number_of_seasons ||
+        src.seasons ||
+        src.first_air_date ||
+        (src.original_name && !src.release_date) ||
+        (src.name && !src.title && !src.original_title && !src.release_date)
+      ),
     contentRating: extractContentRating(src),
   }
 }
@@ -127,7 +139,7 @@ export function parseFromTitle(title: string | undefined): {
   if (ms) {
     out.season = parseInt(ms[1]!, 10)
   }
-  const me = title.match(/(?:сери[яї]|episode|эпизод|епізод|ep\.?|\bE)\s*(\d+)/i)
+  const me = title.match(/(?:сери[яї]|episode|эпизод|епізод|\bep\.?|\bE|\bS\d+E)\s*(\d+)/i)
   if (me) {
     out.episode = parseInt(me[1]!, 10)
   }
@@ -144,7 +156,7 @@ export function parseFromTitle(title: string | undefined): {
 // ── external-player playlists ────────────────────────────────────────────────
 
 export interface PlaylistEntry {
-  season: number
+  season?: number
   episode: number
   title?: string
   hash: string
@@ -173,14 +185,14 @@ export function normalizePlaylist(
   // Lampa hashes '' when both are missing, so no further fallback here.
   const original = card.original_title || ''
   for (const el of list) {
-    const ep = readEpisode(el || {})
-    if (ep.episode == null) {
+    const ep = readEpisode(el || {}, card.isSeries)
+    if (ep.episode == null || ep.episode <= 0) {
       continue
     }
-    const season = ep.season != null ? ep.season : 1
+    const season = ep.season
     let hash: unknown = el && el.timeline && el.timeline.hash
     if (hash == null) {
-      hash = hashFn(episodeHashSource(season, ep.episode, original))
+      hash = hashFn(episodeHashSource(season ?? 1, ep.episode, original))
     }
     out.push({ season, episode: ep.episode, title: ep.episodeTitle, hash: String(hash) })
   }
@@ -194,6 +206,7 @@ export function playlistIndexOf(
   playlist: PlaylistEntry[],
   hash: unknown,
   data: Raw | null | undefined,
+  isSeries = false,
 ): number {
   if (hash != null) {
     for (let i = 0; i < playlist.length; i++) {
@@ -202,7 +215,7 @@ export function playlistIndexOf(
       }
     }
   }
-  const ep = readEpisode(data)
+  const ep = readEpisode(data, isSeries)
   if (ep.episode != null) {
     for (let i = 0; i < playlist.length; i++) {
       if (
@@ -217,17 +230,33 @@ export function playlistIndexOf(
 }
 
 // Season/episode from the play data (empty for external players).
-export function readEpisode(data: Raw | null | undefined): EpisodeInfo {
+export function readEpisode(data: Raw | null | undefined, isSeries = false): EpisodeInfo {
   data = data || {}
   const title = data.title || data.name
   let season = toNum(firstDefined(data.season_number, data.season))
+  // Some providers supply an absolute number, others only a release filename.
+  const filename = String(data.filename || data.file_name || title || '')
+  const sequence = filename.match(
+    /\s[-–]\s*(\d{1,3}|1[0-8]\d\d)(?:v\d+)?(?:\s*\[[^\]]+\])*\.(?:mkv|mp4|avi|webm)$/i,
+  )
+  const absolute =
+    toNum(data.number_abs) ||
+    (isSeries &&
+    data.episode_number == null &&
+    data.episode == null &&
+    data.num == null &&
+    season == null
+      ? toNum(sequence?.[1])
+      : undefined)
   let episode = toNum(firstDefined(data.episode_number, data.episode, data.num))
+  if (absolute && absolute > 0 && (season == null || !episode)) {
+    return { episode: absolute, episodeTitle: title }
+  }
   // Some sources reuse one schema for movies and series and fill both fields
   // with 0 for movies instead of omitting them; a real episode is never
   // S00E00, so treat that combination as "no episode data" rather than guess.
   if (season === 0 && episode === 0) {
-    season = undefined
-    episode = undefined
+    return { season: undefined, episode: undefined, episodeTitle: title }
   }
   if (season == null || episode == null) {
     const parsed = parseFromTitle(title)
@@ -235,7 +264,12 @@ export function readEpisode(data: Raw | null | undefined): EpisodeInfo {
       season = parsed.season
     }
     if (episode == null) {
-      episode = parsed.episode
+      if (
+        season != null ||
+        /(?:сери[яї]|episode|эпизод|епізод|\bep\.?|\bE)\s*\d+/i.test(title || '')
+      ) {
+        episode = parsed.episode
+      }
     }
   }
   return { season, episode, episodeTitle: title }

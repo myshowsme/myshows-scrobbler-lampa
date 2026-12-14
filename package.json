@@ -1,6 +1,6 @@
 {
   "name": "myshows-scrobbler-lampa",
-  "version": "0.0.6",
+  "version": "0.1.0",
   "description": "MyShows scrobbler plugin for Lampa",
   "keywords": [
     "lampa",

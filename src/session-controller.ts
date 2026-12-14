@@ -17,7 +17,9 @@ import type {
 
 export interface SessionDeps {
   settings: SettingsReader
-  client: ScrobbleClient
+  client: ScrobbleClient & {
+    onDelivery?(success: () => void, failure: (error: unknown) => void): void
+  }
   now: () => number
   showNoty: (message: string) => void
   log: (...args: unknown[]) => void
@@ -47,6 +49,17 @@ function signatureOf(item: ScrobbleItem): string {
 export function createSessionController(deps: SessionDeps): SessionController {
   const { settings, client, now, showNoty, log } = deps
   let current: Session | null = null
+  let generation = 0
+  let authFailed = false
+
+  // The outbox resolves on admission so the whole playlist can be buffered
+  // offline. Only actual HTTP outcomes should update connection status.
+  client.onDelivery?.(onSuccess, onError)
+  function onAccepted() {
+    if (!client.onDelivery) {
+      onSuccess()
+    }
+  }
 
   function active(): boolean {
     return settings.enabled && !!settings.token
@@ -74,7 +87,12 @@ export function createSessionController(deps: SessionDeps): SessionController {
   }
 
   function onError(err: unknown): void {
+    if (isAuthError(err)) {
+      generation++
+      authFailed = true
+    }
     if (!current) {
+      settings.setStatus(isAuthError(err) ? 'invalid' : 'error')
       return
     }
     // 401/403 means the token is invalid: stop scrobbling this session.
@@ -99,6 +117,7 @@ export function createSessionController(deps: SessionDeps): SessionController {
   }
 
   function onSuccess(): void {
+    settings.setStatus('ok')
     if (!current) {
       return
     }
@@ -109,13 +128,13 @@ export function createSessionController(deps: SessionDeps): SessionController {
     if (current.notified) {
       current.notified.degraded = false
     }
-    settings.setStatus('ok')
   }
 
   // /stop is terminal: best-effort with one immediate re-send on failure.
   // `done` fires when the exchange settles either way (used by markEpisode
   // to sequence marks); auth errors skip the retry.
   function sendStop(payload: ScrobblePayload, done?: () => void): void {
+    const owner = generation
     const settle = (): void => {
       if (done) {
         done()
@@ -123,21 +142,34 @@ export function createSessionController(deps: SessionDeps): SessionController {
     }
     client.stop(payload).then(
       () => {
-        onSuccess()
+        if (owner !== generation) {
+          return
+        }
+        onAccepted()
         settle()
       },
       (err: unknown) => {
-        if (isAuthError(err)) {
+        if (owner !== generation) {
+          return
+        }
+        const status = (err as ScrobbleError | null)?.status || 0
+        if (status >= 400 && status < 500) {
           onError(err)
           return settle()
         }
         // one immediate retry, then give up
         client.stop(payload).then(
           () => {
-            onSuccess()
+            if (owner !== generation) {
+              return
+            }
+            onAccepted()
             settle()
           },
           (err2: unknown) => {
+            if (owner !== generation) {
+              return
+            }
             onError(err2)
             settle()
           },
@@ -169,6 +201,7 @@ export function createSessionController(deps: SessionDeps): SessionController {
         controller.finish(current.item)
       } // close previous
 
+      authFailed = false
       current = {
         signature: sig,
         item,
@@ -176,14 +209,26 @@ export function createSessionController(deps: SessionDeps): SessionController {
         stopped: false,
         errors: 0,
         intervalMs: HEARTBEAT_MS,
-        lastBeat: 0,
+        lastBeat: now(),
       }
       log('start', sig)
-      client.start(buildPayload(item)).then(onSuccess, onError)
+      const owner = generation
+      client.start(buildPayload(item)).then(
+        () => {
+          if (owner === generation) {
+            onAccepted()
+          }
+        },
+        (error) => {
+          if (owner === generation) {
+            onError(error)
+          }
+        },
+      )
     },
 
     // Called repeatedly with the latest percent (timeline ticks / polling).
-    progress(item) {
+    progress(item, external = false) {
       if (!active() || !current || current.stopped) {
         return
       }
@@ -199,9 +244,21 @@ export function createSessionController(deps: SessionDeps): SessionController {
       }
 
       // Otherwise throttle the /pause heartbeat.
-      if (nowMs - current.lastBeat >= current.intervalMs) {
+      if (external || nowMs - current.lastBeat >= current.intervalMs) {
         current.lastBeat = nowMs
-        client.pause(buildPayload(item)).then(onSuccess, onError)
+        const owner = generation
+        client.pause(buildPayload(item)).then(
+          () => {
+            if (owner === generation) {
+              onAccepted()
+            }
+          },
+          (error) => {
+            if (owner === generation) {
+              onError(error)
+            }
+          },
+        )
       }
     },
 
@@ -221,26 +278,50 @@ export function createSessionController(deps: SessionDeps): SessionController {
     // Drop the session without sending anything (profile switch: the new
     // profile's token must not close the previous profile's session).
     abort() {
+      generation++
       current = null
     },
 
-    // One-shot /start -> /stop pair outside the regular session (an episode
-    // finished inside an external player). The caller checks the threshold;
-    // the /stop retry mirrors the in-session stop().
+    // A separate playback update from an external playlist.
     markEpisode(item, done) {
       const settle = (): void => {
         if (done) {
           done()
         }
       }
-      if (!active()) {
+      if (!active() || authFailed) {
         return settle()
       }
       const payload = buildPayload(item)
+      const owner = generation
+      if (payload.progress < settings.threshold) {
+        client.pause(payload).then(
+          () => {
+            if (owner === generation) {
+              onAccepted()
+              settle()
+            }
+          },
+          (error) => {
+            if (owner === generation) {
+              onError(error)
+              settle()
+            }
+          },
+        )
+        return
+      }
       log('mark', signatureOf(item), clampPercent(item.percent) + '%')
       client.start(payload).then(
-        () => sendStop(payload, settle),
+        () => {
+          if (owner === generation) {
+            sendStop(payload, settle)
+          }
+        },
         (err: unknown) => {
+          if (owner !== generation) {
+            return
+          }
           onError(err)
           settle()
         },

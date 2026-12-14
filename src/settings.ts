@@ -14,7 +14,7 @@ export const settings: SettingsReader = {
   },
   get threshold() {
     const v = parseInt(Lampa.Storage.get(STORAGE.threshold, DEFAULT_THRESHOLD), 10)
-    return isNaN(v) ? DEFAULT_THRESHOLD : v
+    return [80, 90, 95].indexOf(v) >= 0 ? v : DEFAULT_THRESHOLD
   },
   get enabled() {
     return !!Lampa.Storage.get(STORAGE.enabled, true)
