@@ -5,6 +5,7 @@
 import { PLUGIN_ID, STORAGE, VERSION } from './config'
 import { createOutbox } from './outbox'
 import { log } from './log'
+import { createContinueRow } from './continue-row'
 import { createPlayerAdapter } from './player-adapter'
 import {
   adoptBaseSettings,
@@ -38,7 +39,9 @@ function main(): void {
     log,
   })
   const adapter = createPlayerAdapter(session)
+  const row = createContinueRow(settings, client.progress)
   function resetPlayback() {
+    row.invalidate()
     adapter.reset()
     session.abort()
     outbox.reset()
@@ -96,11 +99,17 @@ function main(): void {
         if (!e || !e.name) {
           return
         }
+        if (e.name === 'account') {
+          return onProfileChanged()
+        }
         if (e.name === STORAGE.status) {
           return ui.refreshStatusRow(e.value)
         }
         if (e.name === STORAGE.token || e.name === STORAGE.baseUrl || e.name === STORAGE.enabled) {
           resetPlayback()
+        }
+        if (e.name === STORAGE.continueRow) {
+          row.invalidate()
         }
         mirrorToProfile(e.name, e.value)
       })
@@ -116,6 +125,7 @@ function main(): void {
     try {
       if (Lampa.Account && Lampa.Account.listener) {
         Lampa.Account.listener.follow('profile_select', onProfileChanged)
+        Lampa.Account.listener.follow('profile_check', onProfileChanged)
       }
       Lampa.Listener.follow('state:changed', function (e) {
         if (e && e.target === 'favorite' && e.reason === 'profile') {
@@ -128,6 +138,14 @@ function main(): void {
 
     // Validate the token on launch (best effort, silent; just updates status).
     ui.checkToken(false)
+
+    try {
+      if (Lampa.Api?.sources?.tmdb?.get) {
+        Lampa.ContentRows?.add?.(row.definition)
+      }
+    } catch (error) {
+      log('ContentRows unavailable', error)
+    }
 
     log('plugin ready, version', VERSION)
   }

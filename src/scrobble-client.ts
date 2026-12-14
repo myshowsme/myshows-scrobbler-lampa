@@ -15,7 +15,9 @@ const validationMessages = [
   'invalid limit, expected 1..100',
 ]
 
-export function createScrobbleClient(settings: SettingsReader): ScrobbleClient {
+export function createScrobbleClient(
+  settings: SettingsReader,
+): ScrobbleClient & { progress(): Promise<unknown> } {
   async function request(method: string, path: string, body?: ScrobblePayload): Promise<unknown> {
     const token = settings.token
     if (!token) {
@@ -77,6 +79,9 @@ export function createScrobbleClient(settings: SettingsReader): ScrobbleClient {
   }
 
   return {
+    progress() {
+      return request('GET', '/progress?limit=12')
+    },
     start(payload) {
       return request('POST', '/start', payload)
     },

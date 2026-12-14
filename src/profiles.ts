@@ -26,7 +26,22 @@ export function profileId(): string {
 
 function profileKey(base: string): string {
   const pid = profileId()
-  return pid ? base + '_profile_' + pid : base
+  if (pid) {
+    return base + '_profile_' + pid
+  }
+  // After first sign-in the base keys are a mirror of the last profile.
+  // Keep signed-out preferences separate from that mirror.
+  return hasProfileSettings() ? base + '_guest' : base
+}
+
+function hasProfileSettings(): boolean {
+  for (let i = 0; i < window.localStorage.length; i++) {
+    const key = window.localStorage.key(i)
+    if (key && key.indexOf(STORAGE.token + '_profile_') === 0) {
+      return true
+    }
+  }
+  return false
 }
 
 // Adoption of pre-profile settings. If no profile has ever owned any keys (no
@@ -47,11 +62,8 @@ export function adoptBaseSettings(): void {
   if (window.localStorage.getItem(STORAGE.token) === null) {
     return
   }
-  for (let i = 0; i < window.localStorage.length; i++) {
-    const key = window.localStorage.key(i)
-    if (key && key.indexOf(STORAGE.token + '_profile_') === 0) {
-      return
-    }
+  if (hasProfileSettings()) {
+    return
   }
   log('adopting pre-profile settings for profile', pid)
   PROFILE_SCOPED.forEach(function (k) {
@@ -83,6 +95,19 @@ export function syncProfileToBase(): void {
     Lampa.Storage.set(k.name, storableValue(value))
   })
   profileSyncing = false
+  const guestWithoutToken =
+    profileKey(STORAGE.token) === STORAGE.token + '_guest' &&
+    !String(Lampa.Storage.get(STORAGE.token, '') || '').trim()
+  const warned = String(Lampa.Storage.get(STORAGE.guestWarning, '')) === '1'
+  if (warned && profileId()) {
+    Lampa.Storage.set(STORAGE.guestWarning, '0')
+  }
+  if (guestWithoutToken && !warned) {
+    Lampa.Noty.show(
+      'MyShows: для гостя скробблинг выключен. Выберите профиль Lampa или введите отдельный токен.',
+    )
+    Lampa.Storage.set(STORAGE.guestWarning, '1')
+  }
 }
 
 // A base key edited in the settings UI -> copy to the profile key.

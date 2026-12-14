@@ -154,8 +154,7 @@ export function createOutbox(client: ScrobbleClient, report: (text: string) => v
           Math.round(progress) +
           '% · ' +
           (result?.action === 'scrobble' ? 'досмотрено' : 'отправлено') +
-          (match ? ' · ' + label : '') +
-          (typeof result?.objectId === 'number' ? ' #' + result.objectId : ''),
+          (match ? ' · ' + label : ''),
       )
     }
     sending = false

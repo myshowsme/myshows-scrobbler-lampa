@@ -35,6 +35,12 @@ interface SettingsParam {
 }
 
 interface LampaGlobal {
+  ContentRows?: { add(row: import('./continue-row').ContinueRow): void }
+  Api?: {
+    sources?: {
+      tmdb?: { get(path: string, params: object, ok: (data: any) => void, fail: () => void): void }
+    }
+  }
   Storage: LampaStorage
   Noty: { show(message: string): void }
   Player: { listener: LampaListener }
@@ -44,7 +50,7 @@ interface LampaGlobal {
   }
   Timeline?: { listener?: LampaListener }
   Utils: { hash(source: string): string | number }
-  Activity: { active?: () => any }
+  Activity: { active?: () => any; replace?: () => void }
   Listener: LampaListener
   Manifest: { plugins?: unknown; app_digital?: number }
   Account?: {
